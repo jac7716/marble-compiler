@@ -1,0 +1,13 @@
+# Halve it if even, else triple it and add one.
+# How many steps until it reaches 1?
+machine collatz
+input n: 4
+var x = n
+var steps = 0
+for i in 1 to 20 {
+  if x > 1 {
+    if x % 2 == 0 { x = x / 2 } else { x = 3 * x + 1 }
+    steps += 1
+  }
+}
+output steps

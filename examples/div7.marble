@@ -1,0 +1,9 @@
+# Long division, one bit at a time. The lane the marble
+# is in is the remainder so far.
+machine div7
+input n: 16
+var r = 0
+for i in 15 downto 0 {
+  r = (r * 2 + n[i]) % 7
+}
+output if r == 0 then "YES" else "NO"

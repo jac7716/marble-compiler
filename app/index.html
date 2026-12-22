@@ -9,7 +9,7 @@
 <body>
 <header>
   <h1>Marble Compiler</h1>
-  <p>Write some logic. Get a machine that works it out with one falling marble.</p>
+  <p>Write a program. Get a 3D machine that works it out with one falling marble.</p>
 </header>
 <main>
   <section class="code" aria-label="Program">
@@ -23,12 +23,14 @@
     <details>
       <summary>Language reference</summary>
       <ul>
-        <li><code>input a: 2</code> is a two-bit number, 0 to 3. <code>input a</code> is one bit.</li>
-        <li><code>let half = a ^ b</code> names a value.</li>
-        <li><code>output a + b</code> picks the bin. Text like <code>"PASS"</code> works too.</li>
-        <li><code>if â€¦ then â€¦ else â€¦</code>, <code>and or not</code>, <code>== != &lt; &lt;= &gt; &gt;=</code></li>
-        <li><code>+ - * / %</code>, <code>&amp; | ^ &lt;&lt; &gt;&gt;</code>, <code>a[0]</code> for a single bit, <code>min max abs</code></li>
-        <li><code>#</code> starts a comment. Up to 10 input bits.</li>
+        <li><code>input a: 4</code> is a four-bit number, 0 to 15. <code>input a</code> is one bit. Up to 24 bits in all.</li>
+        <li><code>let</code> names a value. <code>var</code> makes one you can change with <code>=</code>, <code>+=</code> or <code>-=</code>.</li>
+        <li><code>for i in 0 to 7 { … }</code>, or <code>7 downto 0</code></li>
+        <li><code>if … { … } else { … }</code>, or <code>if … then … else …</code> inside a value</li>
+        <li><code>fn double(x) = x * 2</code>, or a block that ends in <code>return</code></li>
+        <li><code>[31, 28, 31]</code> is a list. <code>days[i]</code> reads it, and <code>n[i]</code> reads one bit of a number.</li>
+        <li><code>+ - * / %</code>, <code>&amp; | ^ &lt;&lt; &gt;&gt;</code>, <code>and or not</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>, <code>min max abs</code></li>
+        <li><code>output</code> comes last and picks the bin. Text like <code>"PASS"</code> works too.</li>
       </ul>
     </details>
   </section>
@@ -41,14 +43,23 @@
     </div>
     <p id="answer" role="status"></p>
     <div id="board"></div>
+    <div class="controls view">
+      <span class="group" role="group" aria-label="View from">
+        <button data-look="front">Front</button><button data-look="angle">Corner</button><button data-look="back">Behind</button>
+      </span>
+      <label class="check">Pull apart <input type="range" id="apart" min="0" max="1" step="0.01" value="0"></label>
+      <label class="check"><input type="checkbox" id="follow"> Follow the marble</label>
+    </div>
+    <p class="note">Drag to turn it, scroll to zoom, click an orange slider to flip it.</p>
   </section>
 
   <section class="proof" aria-label="Results">
-    <h2>Every input</h2>
-    <button id="stress">Test every input</button>
+    <h2 id="tabletitle"></h2>
+    <p class="note" id="coverage"></p>
+    <button id="stress"></button>
     <p id="verdict" role="status"></p>
     <div class="table"><table id="table"></table></div>
-    <h2>Print it</h2>
+    <h2>Build it</h2>
     <div class="row">
       <label for="marble">Marble</label>
       <select id="marble">
@@ -56,6 +67,14 @@
         <option value="12.7">12.7 mm (Â½ in)</option>
         <option value="16" selected>16 mm (standard)</option>
         <option value="25">25 mm (shooter)</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="shape">Boards</label>
+      <select id="shape">
+        <option value="auto">Whatever is smallest</option>
+        <option value="flat">One flat board</option>
+        <option value="deep">Tracks may cross behind</option>
       </select>
     </div>
     <p id="size"></p>

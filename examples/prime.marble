@@ -1,0 +1,8 @@
+# Tries every possible divisor.
+machine prime
+input n: 6
+var prime = n >= 2
+for d in 2 to 7 {
+  if n > d and n % d == 0 { prime = 0 }
+}
+output if prime then "PRIME" else "NO"

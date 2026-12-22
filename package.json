@@ -11,7 +11,8 @@
     "build": "node tools/build.js"
   },
   "dependencies": {
-    "manifold-3d": "^4.0.0"
+    "manifold-3d": "^4.0.0",
+    "three": "^0.188.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2"

@@ -1,4 +1,3 @@
-# Multiplication shares less than addition, so it needs a wider board.
 machine multiply
 input a: 2
 input b: 2

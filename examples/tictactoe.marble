@@ -1,0 +1,11 @@
+# Each switch is one square: 1 means X is there.
+# Has X won?
+machine tictactoe
+input sq: 9
+fn line(x, y, z) = sq[x] and sq[y] and sq[z]
+var win = line(0, 4, 8) or line(2, 4, 6)
+for i in 0 to 2 {
+  win = win or line(3 * i, 3 * i + 1, 3 * i + 2)
+  win = win or line(i, i + 3, i + 6)
+}
+output if win then "X WINS" else "NO"

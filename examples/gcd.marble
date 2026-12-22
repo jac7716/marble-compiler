@@ -1,0 +1,14 @@
+# Euclid's algorithm, about 300 BC.
+machine gcd
+input a: 3
+input b: 3
+var x = a
+var y = b
+for step in 1 to 5 {
+  if y != 0 {
+    let rest = x % y
+    x = y
+    y = rest
+  }
+}
+output x

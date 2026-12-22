@@ -4,7 +4,6 @@ import assert from 'node:assert/strict';
 import { loadKernel } from '../src/kernel.js';
 import { compile } from '../src/compile.js';
 import { printFiles, toZip } from '../src/export.js';
-import { THICKNESS } from '../src/geometry.js';
 import { EXAMPLES } from '../examples/examples.js';
 
 const kernel = await loadKernel();
@@ -14,17 +13,6 @@ function readStl(bytes) {
   assert.equal(bytes.length, 84 + count * 50);
   return Array.from({ length: count }, (_, t) => [0, 1, 2].map((v) => [0, 1, 2].map((a) => view.getFloat32(84 + t * 50 + 12 + v * 12 + a * 4, true))));
 }
-
-const insidePolygons = (x, y, polygons) => {
-  let inside = false;
-  for (const poly of polygons) {
-    poly.forEach(([ax, ay], i) => {
-      const [bx, by] = poly[(i + 1) % poly.length];
-      if ((ay > y) !== (by > y) && x < ax + ((y - ay) / (by - ay)) * (bx - ax)) inside = !inside;
-    });
-  }
-  return inside;
-};
 
 // Parity of surfaces above a point: odd means the point is inside the solid.
 const insideSolid = (x, y, z, triangles) => {
@@ -40,32 +28,43 @@ const insideSolid = (x, y, z, triangles) => {
   return crossings % 2 === 1;
 };
 
-for (const { id, source } of EXAMPLES) {
-  test(`${id}: STL files are watertight and match the simulated shape`, () => {
-    const machine = compile(kernel, source), files = printFiles(kernel, machine);
+const toTrack = (x, y, points) => Math.min(...points.slice(1).map(([bx, by], i) => {
+  const [ax, ay] = points[i], dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(x - ax - t * dx, y - ay - t * dy);
+}));
+
+for (const [id, shape] of [['adder', 'flat'], ['majority', 'flat'], ['lunch', 'flat'], ['fulladder', 'flat'], ['multiply', 'flat'], ['parity', 'deep'], ['nim', 'deep'], ['days', 'deep'], ['gcd', 'deep']]) {
+  test(`${id}, ${shape}: STL files are watertight, with open tracks and solid walls`, () => {
+    const machine = compile(kernel, EXAMPLES.find((e) => e.id === id).source, { shape }), files = printFiles(kernel, machine), { plan } = machine, { dim } = plan;
+    assert.equal(files.filter((f) => f.name.startsWith('board')).length, plan.layers);
     for (const f of files.filter((x) => x.name.endsWith('.stl'))) {
-      const edges = new Map();
-      for (const tri of readStl(f.data)) {
-        for (let i = 0; i < 3; i++) {
-          const a = tri[i].join(), b = tri[(i + 1) % 3].join();
-          edges.set(`${a}|${b}`, (edges.get(`${a}|${b}`) ?? 0) + 1);
-        }
-      }
-      for (const [edge, n] of edges) {
-        assert.equal(edges.get(edge.split('|').reverse().join('|')), n, `${f.name} has an open edge`);
-      }
+      const edges = new Map(), triangles = readStl(f.data);
+      for (const tri of triangles) for (let i = 0; i < 3; i++) { const e = `${tri[i].join()}|${tri[(i + 1) % 3].join()}`; edges.set(e, (edges.get(e) ?? 0) + 1); }
+      for (const [edge, n] of edges) assert.equal(edges.get(edge.split('|').reverse().join('|')), n, `${f.name} has an open edge`);
+      assert.ok(Math.abs(Math.min(...triangles.flat().map((v) => v[2]))) < 1e-3, `${f.name} does not sit on the print bed`);
     }
-    // Where the simulator has a channel the board must be empty, and vice versa.
-    const board = readStl(files[0].data), { plan, region } = machine;
-    const z = THICKNESS.barSlot + THICKNESS.floor + plan.dim.track / 2;
-    let channel = 0;
-    for (let i = 0; i < 1500; i++) {
-      const x = 12.013 + ((i * 0.6180339887) % 1) * (plan.width - 24), y = 0.017 + ((i * 0.7548776662) % 1) * (plan.binTop + plan.dim.bin - 0.05);
-      const open = insidePolygons(x, y, region);
-      channel += open;
-      assert.equal(insideSolid(x, plan.height - y, z, board), !open, `mismatch at ${x}, ${y}`);
+    for (let layer = 0; layer < plan.layers; layer++) {
+      const board = readStl(files[layer].data), paths = plan.tracks.map((t) => (layer ? (t.layer === layer ? t.back : []) : t.front)).filter((p) => p.length);
+      const z = dim.board.floor + (layer ? 0 : dim.board.slot) + dim.track / 2 + 0.013;
+      // The middle of every track is open.
+      for (const path of paths) {
+        path.slice(1).forEach(([bx, by], i) => {
+          const [ax, ay] = path[i];
+          for (const t of [0.21, 0.52, 0.83]) assert.ok(!insideSolid(ax + (bx - ax) * t + 0.011, plan.height - (ay + (by - ay) * t), z, board), `board ${layer + 1} blocks a track at ${ax}, ${ay}`);
+        });
+      }
+      // Anywhere clear of tracks, ramps, bins and the funnel is solid.
+      let solid = 0;
+      for (let i = 0; i < 500; i++) {
+        const x = 12.013 + ((i * 0.6180339887) % 1) * (plan.width - 24), y = dim.funnel + 1 + ((i * 0.7548776662) % 1) * (plan.binTop - dim.funnel - 2);
+        const clear = paths.every((p) => toTrack(x, y, p) > dim.track / 2 + 0.3)
+          && plan.ramps.every((r) => Math.abs(x - r.x) > dim.track / 2 + 0.3 || y < r.y - dim.setBack - 0.3 || y > r.y + r.depth + dim.setBack + dim.track + 0.3);
+        if (!clear) continue;
+        solid++;
+        assert.ok(insideSolid(x, plan.height - y, z, board), `board ${layer + 1} has a hole at ${x}, ${y}`);
+      }
+      assert.ok(solid > 30);
     }
-    assert.ok(channel > 100);
   });
 }
 

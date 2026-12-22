@@ -1,0 +1,7 @@
+machine days
+input month: 4
+input leap
+let days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+output if month < 1 or month > 12 then "NONE"
+       else if month == 2 and leap then 29
+       else days[month - 1]

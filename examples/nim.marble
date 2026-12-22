@@ -1,0 +1,8 @@
+# Three piles of up to 3 stones. Take any number from one
+# pile; whoever takes the last stone wins. Your turn:
+# can you force a win?
+machine nim
+input a: 2
+input b: 2
+input c: 2
+output if a ^ b ^ c then "WIN" else "LOSE"

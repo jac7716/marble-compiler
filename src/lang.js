@@ -1,12 +1,12 @@
-// The Marble language: lexer, parser, checker and evaluator.
+// The Marble language: lexer and parser. symbolic.js runs the result.
 //
-//   machine adder          # optional name
-//   input a: 2             # a two-bit number, 0..3
-//   input b: 2
-//   let total = a + b
-//   output total           # the bin the marble should land in
-//
-// Values are integers, or strings when you want bins with words on them.
+//   machine div7
+//   input n: 8                      # an 8-bit number
+//   var r = 0
+//   for i in 7 downto 0 {
+//     r = (r * 2 + n[i]) % 7
+//   }
+//   output if r == 0 then "YES" else "NO"
 
 export class CompileError extends Error {
   constructor(message, pos) {
@@ -16,10 +16,10 @@ export class CompileError extends Error {
   }
 }
 
-export const MAX_BITS = 10;
-const KEYWORDS = new Set(['machine', 'input', 'let', 'output', 'if', 'then', 'else', 'and', 'or', 'not']);
-const SYMBOLS = ['<<', '>>', '<=', '>=', '==', '!=', '&&', '||',
-  '+', '-', '*', '/', '%', '&', '|', '^', '!', '<', '>', '=', '(', ')', '[', ']', ':', ','];
+export const MAX_BITS = 24;
+const KEYWORDS = new Set(['machine', 'input', 'let', 'var', 'output', 'if', 'then', 'else', 'and', 'or', 'not', 'for', 'in', 'to', 'downto', 'fn', 'return']);
+const SYMBOLS = ['<<', '>>', '<=', '>=', '==', '!=', '&&', '||', '+=', '-=', '+', '-', '*', '/', '%', '&', '|', '^', '!',
+  '<', '>', '=', '(', ')', '[', ']', '{', '}', ':', ','];
 
 export function lex(source) {
   const tokens = [];
@@ -27,12 +27,11 @@ export function lex(source) {
     let c = 0;
     const line = i + 1;
     while (c < text.length) {
-      const rest = text.slice(c);
-      const pos = { line, col: c + 1 };
+      const rest = text.slice(c), pos = { line, col: c + 1 };
       let m;
       if ((m = /^\s+/.exec(rest))) { c += m[0].length; continue; }
       if (rest[0] === '#') break;
-      if ((m = /^(0b[01]+|\d+)/.exec(rest))) tokens.push({ kind: 'number', value: Number(m[0]), pos });
+      if ((m = /^(0b[01]+|0x[\da-fA-F]+|\d+)/.exec(rest))) tokens.push({ kind: 'number', value: Number(m[0]), pos });
       else if ((m = /^[A-Za-z_]\w*/.exec(rest))) tokens.push({ kind: KEYWORDS.has(m[0]) ? m[0] : 'name', value: m[0], pos });
       else if ((m = /^"([^"]*)"/.exec(rest))) tokens.push({ kind: 'string', value: m[1], pos });
       else {
@@ -53,7 +52,8 @@ export function lex(source) {
 // so `a & b == 1` means `(a & b) == 1`.
 const LEVELS = [['or', '||'], ['and', '&&'], ['==', '!=', '<', '<=', '>', '>='],
   ['|'], ['^'], ['&'], ['<<', '>>'], ['+', '-'], ['*', '/', '%']];
-const FUNCTIONS = { min: Math.min, max: Math.max, abs: Math.abs };
+export const BUILTINS = { min: Math.min, max: Math.max, abs: Math.abs };
+const ARITY = { min: 2, max: 2, abs: 1 };
 
 export function parse(source) {
   const tokens = lex(source);
@@ -66,6 +66,18 @@ export function parse(source) {
     return t;
   };
   const skipLines = () => { while (accept('newline')); };
+
+  // Names in scope, innermost last. A function starts a fresh frame but can
+  // still read what was defined above it.
+  let scopes = [new Map()], frame = 0;
+  const lookup = (name) => { for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(name)) return { ...scopes[i].get(name), depth: i }; return null; };
+  const declare = (t, kind, extra = {}) => {
+    const old = lookup(t.value);
+    if (old && old.depth >= frame) throw new CompileError(`"${t.value}" is already defined`, t.pos);
+    scopes.at(-1).set(t.value, { kind, ...extra });
+    return t.value;
+  };
+  const scoped = (body) => { scopes.push(new Map()); try { return body(); } finally { scopes.pop(); } };
 
   function expression() {
     skipLines();
@@ -89,56 +101,135 @@ export function parse(source) {
     if (op) return { type: 'unary', op: op.kind === '-' ? '-' : '!', arg: unary(), pos: op.pos };
     let node = primary();
     for (let open; (open = accept('['));) {
-      const index = expression(); expect(']');
-      node = { type: 'bit', arg: node, index, pos: open.pos };
+      const index = expression(); skipLines(); expect(']');
+      node = { type: 'index', arg: node, index, pos: open.pos };
     }
     return node;
   }
+  const list = (close) => {
+    const items = [];
+    skipLines();
+    if (accept(close)) return items;
+    do { items.push(expression()); skipLines(); } while (accept(','));
+    expect(close);
+    return items;
+  };
   function primary() {
-    const t = accept('number', 'string', 'name', '(');
+    const t = accept('number', 'string', 'name', '(', '[');
     if (!t) throw new CompileError(`expected a value, found "${peek().value}"`, peek().pos);
     if (t.kind === '(') { const e = expression(); skipLines(); expect(')'); return e; }
+    if (t.kind === '[') return { type: 'array', items: list(']'), pos: t.pos };
     if (t.kind !== 'name') return { type: 'literal', value: t.value, pos: t.pos };
-    if (!accept('(')) return { type: 'name', name: t.value, pos: t.pos };
-    if (!Object.hasOwn(FUNCTIONS, t.value)) throw new CompileError(`unknown function "${t.value}" (try min, max or abs)`, t.pos);
-    const args = [expression()];
-    while (accept(',')) args.push(expression());
-    expect(')');
-    return { type: 'call', name: t.value, args, pos: t.pos };
+    const known = lookup(t.value);
+    if (accept('(')) {
+      const args = list(')');
+      const arity = known?.kind === 'fn' ? known.arity : !known && Object.hasOwn(ARITY, t.value) ? ARITY[t.value] : null;
+      if (arity === null) throw new CompileError(`unknown function "${t.value}"`, t.pos);
+      if (args.length !== arity) throw new CompileError(`"${t.value}" takes ${arity} value${arity === 1 ? '' : 's'}, not ${args.length}`, t.pos);
+      return { type: 'call', name: t.value, builtin: !known, args, pos: t.pos };
+    }
+    if (!known) throw new CompileError(`"${t.value}" is not defined`, t.pos);
+    if (known.kind === 'fn') throw new CompileError(`"${t.value}" is a function; call it with (…)`, t.pos);
+    return { type: 'name', name: t.value, pos: t.pos };
   }
 
-  const program = { name: 'machine', inputs: [], lets: [], outputs: [] };
-  const known = new Set();
-  const declare = (t) => {
-    if (known.has(t.value)) throw new CompileError(`"${t.value}" is already defined`, t.pos);
-    known.add(t.value);
-    return t.value;
-  };
+  const endLine = () => { if (!['eof', '}'].includes(peek().kind)) expect('newline', 'end of line'); };
+  const block = () => scoped(() => {
+    skipLines(); expect('{');
+    const body = [];
+    for (skipLines(); !accept('}'); skipLines()) {
+      if (peek().kind === 'eof') throw new CompileError('this "{" block is never closed with "}"', peek().pos);
+      body.push(statement());
+    }
+    return body;
+  });
+
+  function statement() {
+    const start = peek(), { pos } = start;
+    if (accept('let', 'var')) {
+      const t = expect('name', 'a name'); expect('=');
+      const value = expression();
+      endLine();
+      return { type: 'define', name: declare(t, start.kind), value, pos };
+    }
+    if (accept('for')) {
+      const t = expect('name', 'a name for the counter'); expect('in');
+      const from = expression(), way = accept('to', 'downto');
+      if (!way) throw new CompileError(`expected "to" or "downto", found "${peek().value}"`, peek().pos);
+      const to = expression();
+      return scoped(() => ({ type: 'for', name: declare(t, 'counter'), from, to, step: way.kind === 'to' ? 1 : -1, body: block(), pos }));
+    }
+    if (accept('if')) {
+      const cond = expression(), yes = block();
+      const resume = at;
+      skipLines();
+      let no = [];
+      if (accept('else')) no = peek().kind === 'if' ? [statement()] : block();
+      else at = resume;
+      return { type: 'when', cond, yes, no, pos };
+    }
+    if (accept('name')) {
+      const known = lookup(start.value);
+      if (!known) throw new CompileError(`"${start.value}" is not defined; start with "var ${start.value} = …"`, pos);
+      if (known.kind !== 'var') throw new CompileError(`"${start.value}" cannot be changed; only names made with "var" can`, pos);
+      if (known.depth < frame) throw new CompileError(`a function cannot change "${start.value}", which is outside it`, pos);
+      let index = null;
+      if (accept('[')) { index = expression(); skipLines(); expect(']'); }
+      const op = accept('=', '+=', '-=');
+      if (!op) throw new CompileError(`expected "=", found "${peek().value}"`, peek().pos);
+      let value = expression();
+      if (op.kind !== '=') {
+        const self = { type: 'name', name: start.value, pos };
+        value = { type: 'binary', op: op.kind[0], left: index ? { type: 'index', arg: self, index, pos } : self, right: value, pos: op.pos };
+      }
+      endLine();
+      return { type: 'assign', name: start.value, index, value, pos };
+    }
+    throw new CompileError(`expected a statement, found "${start.value}"`, pos);
+  }
+
+  const program = { name: 'machine', inputs: [], body: [], outputs: [] };
   for (skipLines(); !accept('eof'); skipLines()) {
-    if (accept('machine')) program.name = expect('name', 'a machine name').value;
+    const { kind, pos } = peek();
+    if (program.outputs.length && kind !== 'output') throw new CompileError('output must come last', pos);
+    if (accept('machine')) { program.name = expect('name', 'a machine name').value; endLine(); }
     else if (accept('input')) {
       do {
         const t = expect('name', 'an input name');
         const width = accept(':') ? expect('number', 'a number of bits') : null;
         if (width && (width.value < 1 || width.value > MAX_BITS)) throw new CompileError(`inputs can be 1 to ${MAX_BITS} bits wide`, width.pos);
-        program.inputs.push({ name: declare(t), width: width?.value ?? 1, pos: t.pos });
+        program.inputs.push({ name: declare(t, 'input'), width: width?.value ?? 1, pos: t.pos });
       } while (accept(','));
-    } else if (accept('let')) {
-      const t = expect('name', 'a name'); expect('=');
-      const value = expression();
-      checkNames(value, known);
-      program.lets.push({ name: declare(t), value });
+      endLine();
+    } else if (accept('fn')) {
+      const t = expect('name', 'a function name'), params = [];
+      expect('(');
+      const outer = { scopes, frame };
+      scopes = [...scopes, new Map()]; frame = scopes.length - 1;
+      if (!accept(')')) { do { params.push(declare(expect('name', 'a parameter name'), 'param')); } while (accept(',')); expect(')'); }
+      const body = [];
+      let value;
+      if (accept('=')) { value = expression(); endLine(); }
+      else {
+        skipLines(); expect('{');
+        for (skipLines(); !accept('return'); skipLines()) {
+          if (['}', 'eof'].includes(peek().kind)) throw new CompileError('a function must end with "return"', peek().pos);
+          body.push(statement());
+        }
+        value = expression(); skipLines(); expect('}', '"}" after return');
+      }
+      ({ scopes, frame } = outer);
+      // Declared last, so a function cannot call itself.
+      program.body.push({ type: 'fn', name: declare(t, 'fn', { arity: params.length }), params, body, value, pos });
     } else if (accept('output')) {
       do {
         // `output name = expr` labels the value; `output expr` does not.
         let name = null;
         if (peek().kind === 'name' && tokens[at + 1].kind === '=') { name = tokens[at].value; at += 2; }
-        const value = expression();
-        checkNames(value, known);
-        program.outputs.push({ name, value });
+        program.outputs.push({ name, value: expression() });
       } while (accept(','));
-    } else throw new CompileError(`expected input, let or output, found "${peek().value}"`, peek().pos);
-    if (peek().kind !== 'eof') expect('newline', 'end of line');
+      endLine();
+    } else program.body.push(statement());
   }
   const bits = program.inputs.reduce((n, i) => n + i.width, 0);
   if (!bits) throw new CompileError('the machine needs at least one input');
@@ -147,72 +238,10 @@ export function parse(source) {
   return program;
 }
 
-function checkNames(node, known) {
-  if (node.type === 'name' && !known.has(node.name)) throw new CompileError(`"${node.name}" is not defined`, node.pos);
-  for (const child of [node.cond, node.yes, node.no, node.left, node.right, node.arg, node.index, ...(node.args ?? [])]) {
-    if (child) checkNames(child, known);
-  }
-}
-
-const BINARY = {
-  '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b,
-  '/': (a, b) => Math.floor(a / b), '%': (a, b) => ((a % b) + b) % b,
-  '&': (a, b) => a & b, '|': (a, b) => a | b, '^': (a, b) => a ^ b,
-  '<<': (a, b) => a << b, '>>': (a, b) => a >> b,
-  '<': (a, b) => +(a < b), '<=': (a, b) => +(a <= b), '>': (a, b) => +(a > b), '>=': (a, b) => +(a >= b),
-};
-
-export function evaluate(node, env) {
-  const number = (n) => {
-    const v = evaluate(n, env);
-    if (typeof v !== 'number') throw new CompileError(`expected a number, found "${v}"`, n.pos);
-    return v;
-  };
-  switch (node.type) {
-    case 'literal': return node.value;
-    case 'name': return env[node.name];
-    case 'if': return evaluate(number(node.cond) ? node.yes : node.no, env);
-    case 'unary': return node.op === '-' ? -number(node.arg) : +!number(node.arg);
-    case 'bit': return (number(node.arg) >> number(node.index)) & 1;
-    case 'call': return FUNCTIONS[node.name](...node.args.map(number));
-    case 'binary': {
-      if (node.op === '&&') return number(node.left) ? +!!number(node.right) : 0;
-      if (node.op === '||') return number(node.left) ? 1 : +!!number(node.right);
-      if (node.op === '==') return +(evaluate(node.left, env) === evaluate(node.right, env));
-      if (node.op === '!=') return +(evaluate(node.left, env) !== evaluate(node.right, env));
-      const a = number(node.left), b = number(node.right);
-      if ((node.op === '/' || node.op === '%') && b === 0) {
-        const values = Object.entries(env).map(([k, v]) => `${k}=${v}`).join(', ');
-        throw new CompileError(`division by zero when ${values}`, node.pos);
-      }
-      return BINARY[node.op](a, b);
-    }
-  }
-}
-
 /** One entry per physical slider: which input, and which bit of it. */
 export function bitVariables(program) {
   return program.inputs.flatMap(({ name, width }) => Array.from({ length: width }, (_, i) => {
     const bit = width - 1 - i;
     return { input: name, bit, weight: 2 ** bit, label: width === 1 ? name : `${name}${bit}` };
   }));
-}
-
-/** Evaluate the program for every input. Bit v of a row's index is variable v. */
-export function truthTable(program) {
-  const variables = bitVariables(program);
-  const labels = [], ids = new Map();
-  const table = Array.from({ length: 2 ** variables.length }, (_, row) => {
-    const env = Object.fromEntries(program.inputs.map((i) => [i.name, 0]));
-    variables.forEach((v, i) => { if ((row >> i) & 1) env[v.input] += v.weight; });
-    for (const { name, value } of program.lets) env[name] = evaluate(value, env);
-    const values = program.outputs.map(({ name, value }) => {
-      const v = evaluate(value, env);
-      return name && program.outputs.length > 1 ? `${name}=${v}` : String(v);
-    });
-    const label = values.join(' ');
-    if (!ids.has(label)) { ids.set(label, labels.length); labels.push(label); }
-    return ids.get(label);
-  });
-  return { variables, table, labels };
 }

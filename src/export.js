@@ -1,6 +1,7 @@
 // STL and ZIP writers, small enough to need no libraries.
 import { buildParts } from './geometry.js';
 import { sliderPosition } from './machine.js';
+import { describeInput } from './symbolic.js';
 
 /** Binary STL. Units are millimetres, as slicers expect. */
 export function toStl({ vertices, triangles }) {
@@ -54,27 +55,27 @@ export function toZip(files) {
 
 /** All files needed to make a machine: one STL per part, plus instructions. */
 export function printFiles(kernel, machine) {
-  const parts = buildParts(kernel, machine.plan, machine, machine.region);
-  for (const p of parts) {
-    if (p.status !== 'NoError' || p.pieces !== 1 || p.overlap.some((v) => v > 0.01)) throw new Error(`part ${p.name} did not come out as a clean solid`);
-  }
+  const parts = buildParts(kernel, machine.plan, machine.variables, { check: true });
+  const bad = parts.find((p) => p.problems.length);
+  if (bad) throw new Error(`part ${bad.name} did not come out as a clean solid: ${bad.problems.join(', ')}`);
   return [
-    ...parts.map((p) => ({ name: `${p.name}.stl`, data: toStl(p) })),
+    ...parts.map((p) => ({ name: `${p.name}.stl`, data: toStl({ ...p, vertices: p.vertices.map((v, i) => (i % 3 === 2 ? v - p.low : v)) }) })),
     { name: 'ASSEMBLY.txt', data: new TextEncoder().encode(assembly(machine, parts)) },
   ];
 }
 
-function assembly({ plan, variables, program, table, labels }, parts) {
-  const { dim } = plan, screws = 2 + plan.rows.length;
+function assembly({ plan, variables, program, answer }, parts) {
+  const { dim } = plan, deep = plan.layers > 1, n = variables.length;
+  const depth = dim.behind(plan.layers - 1) + dim.track + (deep ? dim.board.floor : dim.board.floor + dim.board.slot + 2.4) + 2.4;
   const sliders = plan.rows.map((row, k) => {
-    const v = variables[row.variable];
-    if (!row.switches.length) return `  ${k + 1}. ${v.label}: not needed, the answer never depends on it`;
-    return `  ${k + 1}. ${v.label}: push IN for ${sliderPosition(row, 1) < 0 ? 1 : 0}, pull OUT for ${sliderPosition(row, 1) < 0 ? 0 : 1}`;
+    const { label } = variables[row.variable], one = sliderPosition(row, 1) < 0;
+    if (!row.switches.length) return `  ${k + 1}. ${label}: not needed, the answer never depends on it`;
+    return `  ${k + 1}. ${label}: push IN for ${one ? 1 : 0}, pull OUT for ${one ? 0 : 1}`;
   });
-  const rows = table.map((id, row) => {
-    const values = program.inputs.map(({ name }) => `${name}=${variables.reduce((n, v, i) => n + (v.input === name && (row >> i) & 1 ? v.weight : 0), 0)}`);
-    return `  ${values.join(' ')}  ->  ${labels[id]}`;
-  }).sort();
+  const answers = n > 6 ? ['  Too many to list. Try some in the app.'] : Array.from({ length: 2 ** n }, (_, r) => {
+    const bits = variables.map((_, v) => (r >> (n - 1 - v)) & 1);
+    return `  ${describeInput(program, variables, bits)}  ->  ${answer(bits)}`;
+  });
   return `${program.name.toUpperCase()}, compiled by marble-compiler
 Untested in plastic: the design is checked in simulation only. Print the
 smallest machine first, and check that a slider moves freely before the rest.
@@ -84,19 +85,19 @@ ${parts.map((p) => `  ${p.name.padEnd(22)} ${p.size.map((s) => s.toFixed(1)).joi
 
 You also need
   - one ${dim.d} mm marble or ball
-  - ${screws * 2} M3 screws, at least ${Math.ceil(dim.track + 5.4 + 4.8 + 4)} mm long, with nuts
-    (the lowest two pass through the board and back cover only)
+  - ${2 * (2 + plan.rows.length)} M3 screws or lengths of M3 rod, at least ${Math.ceil(depth + 4)} mm long, with nuts
 
 PRINT
   Print everything flat, as exported. Clear filament or a sheet of acrylic
-  works best for front-window. Clear the slots in the back of the board.
+  works best for front-window. Clear the slots in the back of board-1.
 
 ASSEMBLE
-  1. Lay the board face down. Drop each slider in from the back, in order from
+  1. Lay board-1 face down. Drop each slider in from the back, in order from
      the top, so its wedges poke through to the front.
-  2. Put on the back cover, then the front window, and screw them together.
-     Do not overtighten: every slider must move freely.
-  3. Lean the board back about 20 degrees from upright.
+  2. ${deep ? `Stack board-2${plan.layers > 2 ? ` to board-${plan.layers}` : ''} on its back, in order. Tracks that cross run through ${plan.layers > 2 ? 'them' : 'it'}.` : 'Put on the back cover.'}
+  3. Turn it over, add the front window, and screw it all together. Do not
+     overtighten: every slider must move freely.
+  4. Lean the machine back about 20 degrees from upright.
 
 USE
   Set each slider all the way in or all the way out, then drop the marble in
@@ -104,6 +105,6 @@ USE
 ${sliders.join('\n')}
 
 ANSWERS
-${rows.join('\n')}
+${answers.join('\n')}
 `;
 }
