@@ -10,9 +10,9 @@ input b: 2
 output a + b      # the marble lands on the sum
 ```
 
-Download [`dist/marble-compiler.html`](dist/marble-compiler.html) and open it in a
-browser to write programs, watch them run, test every input, and export the STL
-files. It works offline.
+**[Try it in your browser](https://jac7716.github.io/marble-compiler/)**: write programs,
+watch them run, test every input, and export the STL files. To use it offline,
+download [`dist/marble-compiler.html`](dist/marble-compiler.html) and open it.
 
 > **Status:** checked in simulation only. No machine has been printed yet, so
 > real tolerances are unproven.
