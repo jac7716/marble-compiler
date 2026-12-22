@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marble Compiler</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header>
+  <h1>Marble Compiler</h1>
+  <p>Write some logic. Get a machine that works it out with one falling marble.</p>
+</header>
+<main>
+  <section class="code" aria-label="Program">
+    <div class="row">
+      <label for="example">Start from</label>
+      <select id="example"></select>
+    </div>
+    <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Program source" aria-describedby="error"></textarea>
+    <p id="error" role="status"></p>
+    <dl id="facts"></dl>
+    <details>
+      <summary>Language reference</summary>
+      <ul>
+        <li><code>input a: 2</code> is a two-bit number, 0 to 3. <code>input a</code> is one bit.</li>
+        <li><code>let half = a ^ b</code> names a value.</li>
+        <li><code>output a + b</code> picks the bin. Text like <code>"PASS"</code> works too.</li>
+        <li><code>if … then … else …</code>, <code>and or not</code>, <code>== != &lt; &lt;= &gt; &gt;=</code></li>
+        <li><code>+ - * / %</code>, <code>&amp; | ^ &lt;&lt; &gt;&gt;</code>, <code>a[0]</code> for a single bit, <code>min max abs</code></li>
+        <li><code>#</code> starts a comment. Up to 10 input bits.</li>
+      </ul>
+    </details>
+  </section>
+
+  <section class="stage" aria-label="Machine">
+    <div class="controls">
+      <div id="inputs"></div>
+      <button id="drop" class="primary">Drop marble</button>
+      <label class="check"><input type="checkbox" id="slow" checked> Slow motion</label>
+    </div>
+    <p id="answer" role="status"></p>
+    <div id="board"></div>
+  </section>
+
+  <section class="proof" aria-label="Results">
+    <h2>Every input</h2>
+    <button id="stress">Test every input</button>
+    <p id="verdict" role="status"></p>
+    <div class="table"><table id="table"></table></div>
+    <h2>Print it</h2>
+    <div class="row">
+      <label for="marble">Marble</label>
+      <select id="marble">
+        <option value="10">10 mm</option>
+        <option value="12.7">12.7 mm (½ in)</option>
+        <option value="16" selected>16 mm (standard)</option>
+        <option value="25">25 mm (shooter)</option>
+      </select>
+    </div>
+    <p id="size"></p>
+    <button id="download">Download print files</button>
+    <p class="note">STL files and assembly notes. The design is tested in simulation, not yet in plastic, so print a small machine first.</p>
+  </section>
+</main>
+<script type="module">/*SCRIPT*/</script>
+</body>
+</html>

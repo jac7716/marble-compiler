@@ -1,0 +1,5 @@
+# The marble lands on the sum.
+machine adder
+input a: 2
+input b: 2
+output a + b

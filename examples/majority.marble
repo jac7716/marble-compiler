@@ -1,0 +1,4 @@
+# Three people vote. Does the motion pass?
+machine vote
+input ann, bob, cy
+output if ann + bob + cy >= 2 then "PASS" else "FAIL"

@@ -1,0 +1,4 @@
+machine compare
+input a: 2
+input b: 2
+output if a > b then "A" else if a < b then "B" else "TIE"

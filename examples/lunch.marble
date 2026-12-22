@@ -1,0 +1,6 @@
+# Any decision can be a machine.
+machine lunch
+input broke, tired, cold
+output if broke then (if tired then "TOAST" else "RICE")
+       else if cold then "RAMEN"
+       else if tired then "PIZZA" else "TACOS"

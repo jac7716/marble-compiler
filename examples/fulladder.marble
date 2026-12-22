@@ -1,0 +1,5 @@
+# The building block of every CPU's arithmetic unit.
+machine fulladder
+input a, b, cin
+let half = a ^ b
+output c = a & b | half & cin, s = half ^ cin

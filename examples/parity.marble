@@ -1,0 +1,4 @@
+# Is an odd number of switches on?
+machine parity
+input a, b, c, d
+output if a ^ b ^ c ^ d then "ODD" else "EVEN"

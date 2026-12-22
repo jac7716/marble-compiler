@@ -1,0 +1,19 @@
+{
+  "name": "marble-compiler",
+  "version": "0.1.0",
+  "description": "Compiles small logic programs into 3D-printable machines that compute with a falling marble.",
+  "type": "module",
+  "bin": {
+    "marblec": "src/cli.js"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.js\"",
+    "build": "node tools/build.js"
+  },
+  "dependencies": {
+    "manifold-3d": "^4.0.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
