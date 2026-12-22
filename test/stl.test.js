@@ -33,37 +33,38 @@ const toTrack = (x, y, points) => Math.min(...points.slice(1).map(([bx, by], i) 
   return Math.hypot(x - ax - t * dx, y - ay - t * dy);
 }));
 
-for (const [id, shape] of [['adder', 'flat'], ['majority', 'flat'], ['lunch', 'flat'], ['fulladder', 'flat'], ['multiply', 'flat'], ['parity', 'deep'], ['nim', 'deep'], ['days', 'deep'], ['gcd', 'deep']]) {
-  test(`${id}, ${shape}: STL files are watertight, with open tracks and solid walls`, () => {
-    const machine = compile(kernel, EXAMPLES.find((e) => e.id === id).source, { shape }), files = printFiles(kernel, machine), { plan } = machine, { dim } = plan;
-    assert.equal(files.filter((f) => f.name.startsWith('board')).length, plan.layers);
+for (const id of ['adder', 'majority', 'lunch', 'multiply', 'nim', 'days', 'gcd', 'maze', 'life']) {
+  test(`${id}: STL files are watertight, with open tracks, solid walls and solid floors`, () => {
+    const machine = compile(kernel, EXAMPLES.find((e) => e.id === id).source), files = printFiles(kernel, machine), { plan } = machine, { dim } = plan;
+    assert.equal(files.length, 3 + plan.sliders.length + 1);
     for (const f of files.filter((x) => x.name.endsWith('.stl'))) {
       const edges = new Map(), triangles = readStl(f.data);
       for (const tri of triangles) for (let i = 0; i < 3; i++) { const e = `${tri[i].join()}|${tri[(i + 1) % 3].join()}`; edges.set(e, (edges.get(e) ?? 0) + 1); }
       for (const [edge, n] of edges) assert.equal(edges.get(edge.split('|').reverse().join('|')), n, `${f.name} has an open edge`);
       assert.ok(Math.abs(Math.min(...triangles.flat().map((v) => v[2]))) < 1e-3, `${f.name} does not sit on the print bed`);
     }
-    for (let layer = 0; layer < plan.layers; layer++) {
-      const board = readStl(files[layer].data), paths = plan.tracks.map((t) => (layer ? (t.layer === layer ? t.back : []) : t.front)).filter((p) => p.length);
-      const z = dim.board.floor + (layer ? 0 : dim.board.slot) + dim.track / 2 + 0.013;
-      // The middle of every track is open.
-      for (const path of paths) {
-        path.slice(1).forEach(([bx, by], i) => {
-          const [ax, ay] = path[i];
-          for (const t of [0.21, 0.52, 0.83]) assert.ok(!insideSolid(ax + (bx - ax) * t + 0.011, plan.height - (ay + (by - ay) * t), z, board), `board ${layer + 1} blocks a track at ${ax}, ${ay}`);
+    for (const layer of [0, 1]) {
+      const board = readStl(files[layer].data), floor = layer ? dim.floor : dim.mid, tracks = plan.tracks.filter((t) => t.layer === layer), h = dim.track / 2;
+      const spaces = [...tracks.map((t) => t.points), ...plan.bins.map((b) => [[b.x, plan.binTop - h], [b.x, plan.binTop + dim.bin]]), [[plan.start, 0], [plan.start, dim.funnel]]];
+      const inSlot = (y) => plan.sliders.some((s) => y > s.slot[0] - 0.4 && y < s.slot[1] + 0.4);
+      let walls = 0;
+      for (const { points } of tracks) {
+        points.slice(1).forEach(([bx, by], i) => {
+          const [ax, ay] = points[i], len = Math.hypot(bx - ax, by - ay), nx = -(by - ay) / len, ny = (bx - ax) / len;
+          for (const t of [0.13, 0.37, 0.61, 0.87]) {
+            const x = ax + (bx - ax) * t + 0.011, y = ay + (by - ay) * t;
+            assert.ok(!insideSolid(x, plan.height - y, floor + dim.deep / 2, board), `layer ${layer} blocks a track at ${x}, ${y}`);
+            if (!inSlot(y)) assert.ok(insideSolid(x, plan.height - y, floor / 2, board), `layer ${layer} has no floor at ${x}, ${y}`);
+            for (const side of [-1, 1]) {
+              const wx = x + side * nx * (h + 0.8), wy = y + side * ny * (h + 0.8);
+              if (inSlot(wy) || spaces.some((p) => toTrack(wx, wy, p) < h + 0.4)) continue;
+              walls++;
+              assert.ok(insideSolid(wx, plan.height - wy, floor + dim.deep / 2, board), `layer ${layer} has no wall at ${wx}, ${wy}`);
+            }
+          }
         });
       }
-      // Anywhere clear of tracks, ramps, bins and the funnel is solid.
-      let solid = 0;
-      for (let i = 0; i < 500; i++) {
-        const x = 12.013 + ((i * 0.6180339887) % 1) * (plan.width - 24), y = dim.funnel + 1 + ((i * 0.7548776662) % 1) * (plan.binTop - dim.funnel - 2);
-        const clear = paths.every((p) => toTrack(x, y, p) > dim.track / 2 + 0.3)
-          && plan.ramps.every((r) => Math.abs(x - r.x) > dim.track / 2 + 0.3 || y < r.y - dim.setBack - 0.3 || y > r.y + r.depth + dim.setBack + dim.track + 0.3);
-        if (!clear) continue;
-        solid++;
-        assert.ok(insideSolid(x, plan.height - y, z, board), `board ${layer + 1} has a hole at ${x}, ${y}`);
-      }
-      assert.ok(solid > 30);
+      assert.ok(walls > 10);
     }
   });
 }

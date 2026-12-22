@@ -21,4 +21,32 @@ export const REFERENCE = {
     return wins(a, b, c) ? 'WIN' : 'LOSE';
   },
   days: ({ month, leap }) => (month < 1 || month > 12 ? 'NONE' : new Date(leap ? 2024 : 2023, month, 0).getDate()),
+  cpu: ({ program }) => {
+    let x = 1;
+    for (const op of program.toString(4).padStart(6, '0').split('').reverse()) {
+      x = [x, x + 1, 2 * x, x ** 2 + 1][op] % 4;
+    }
+    return x;
+  },
+  maze: ({ moves }) => {
+    const map = ['######', '#..#.#', '##.#.#', '#...E#', '#.#..#', '######'];
+    let r = 1, c = 1;
+    for (let i = 0; i < 6 && map[r][c] !== 'E'; i++, moves >>= 2) {
+      const [dr, dc] = [[-1, 0], [0, 1], [1, 0], [0, -1]][moves & 3];
+      if (map[r + dr][c + dc] !== '#') { r += dr; c += dc; }
+    }
+    return map[r][c] === 'E' ? 'OUT' : 'LOST';
+  },
+  brackets: ({ text }) => {
+    let s = text.toString(2).padStart(10, '0'), before;
+    do { before = s; s = s.replace('10', ''); } while (s !== before);
+    return s ? 'BAD' : 'OK';
+  },
+  life: ({ alive, around }) => {
+    const n = around.toString(2).split('').filter((b) => b === '1').length;
+    return [3, alive ? 2 : 3].includes(n) ? 'ALIVE' : 'DEAD';
+  },
+  search: ({ text }) => (text.toString(2).includes('1011') ? 'YES' : 'NO'),
+  power: ({ base, exponent }) => Number(BigInt(base) ** BigInt(exponent) % 5n),
+  median: ({ a, b, c }) => [a, b, c].sort((x, y) => x - y)[1],
 };

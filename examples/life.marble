@@ -1,0 +1,8 @@
+# One cell of Conway's Game of Life. Set the cell and its
+# eight neighbours. Is it alive in the next generation?
+machine life
+input alive
+input around: 8
+var count = 0
+for i in 0 to 7 { count += around[i] }
+output if count == 3 or alive and count == 2 then "ALIVE" else "DEAD"

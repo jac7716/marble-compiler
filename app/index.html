@@ -25,8 +25,8 @@
       <ul>
         <li><code>input a: 4</code> is a four-bit number, 0 to 15. <code>input a</code> is one bit. Up to 24 bits in all.</li>
         <li><code>let</code> names a value. <code>var</code> makes one you can change with <code>=</code>, <code>+=</code> or <code>-=</code>.</li>
-        <li><code>for i in 0 to 7 { … }</code>, or <code>7 downto 0</code></li>
-        <li><code>if … { … } else { … }</code>, or <code>if … then … else …</code> inside a value</li>
+        <li><code>for i in 0 to 7 { â€¦ }</code>, or <code>7 downto 0</code></li>
+        <li><code>if â€¦ { â€¦ } else { â€¦ }</code>, or <code>if â€¦ then â€¦ else â€¦</code> inside a value</li>
         <li><code>fn double(x) = x * 2</code>, or a block that ends in <code>return</code></li>
         <li><code>[31, 28, 31]</code> is a list. <code>days[i]</code> reads it, and <code>n[i]</code> reads one bit of a number.</li>
         <li><code>+ - * / %</code>, <code>&amp; | ^ &lt;&lt; &gt;&gt;</code>, <code>and or not</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>, <code>min max abs</code></li>
@@ -50,7 +50,7 @@
       <label class="check">Pull apart <input type="range" id="apart" min="0" max="1" step="0.01" value="0"></label>
       <label class="check"><input type="checkbox" id="follow"> Follow the marble</label>
     </div>
-    <p class="note">Drag to turn it, scroll to zoom, click an orange slider to flip it.</p>
+    <p class="note"><i class="swatch depth"></i>Orange sliders send the marble forward or backward. <i class="swatch side"></i>Yellow ones send it left or right. Click a slider to flip it, drag to turn the machine, scroll to zoom.</p>
   </section>
 
   <section class="proof" aria-label="Results">
@@ -67,14 +67,6 @@
         <option value="12.7">12.7 mm (Â½ in)</option>
         <option value="16" selected>16 mm (standard)</option>
         <option value="25">25 mm (shooter)</option>
-      </select>
-    </div>
-    <div class="row">
-      <label for="shape">Boards</label>
-      <select id="shape">
-        <option value="auto">Whatever is smallest</option>
-        <option value="flat">One flat board</option>
-        <option value="deep">Tracks may cross behind</option>
       </select>
     </div>
     <p id="size"></p>

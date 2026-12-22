@@ -1,24 +1,26 @@
-// Places the diagram in space: x for every node, y for every level, and a
-// centre line for every track. Units are millimetres, y points down.
+// Places the machine in space. Units are millimetres; x points right, y down
+// and z towards the viewer. The front layer's floor is z = 0.
 //
-// All switches are on the front board. A track that has to cross others drops
-// to a board behind, runs sideways there, and rides a ramp back to the front.
-//
-// At each switch the marble meets a wedge on a sliding bar. The wedge sits a
-// little left or right of the track's centre, so the marble rolls off the
-// other side. One bar carries every wedge of its level, so one slider sets one
-// input bit everywhere at once, and there is only ever one marble moving.
+// Every station starts with a depth slider: a bar as deep as both layers, full
+// of chutes. Whichever layer a marble arrives in, the chute above it leads to
+// the front or to the back. A side slider may follow. It lies inside the wall
+// between the layers, with a wedge into each, and the marble rolls off the far
+// side of the wedge.
+import { FRONT, BACK } from './diagram.js';
 
 const rad = (deg) => (deg * Math.PI) / 180;
 
 /** All dimensions, derived from the marble's diameter. */
 export function dimensions(marble = 16) {
   const d = marble;
-  const track = d + Math.max(1.2, 0.1 * d); // channel width and depth
-  const wall = 2.4;                         // wall between vertical tracks
-  const minWall = 1.6;                      // thinnest wall anywhere
-  const fork = rad(55);                     // angle of the two exits, from horizontal
-  const shift = 0.4 * d;                    // slider travel each side of centre
+  const track = d + Math.max(1.2, 0.1 * d); // channel width
+  const deep = d + 0.9;                     // channel depth
+  const wall = 1.6;                         // thinnest wall anywhere
+  const mid = 3;                            // wall between the layers; holds the side sliders
+  const back = deep + mid;                  // how far the back layer's floor is behind the front's
+  const fit = 0.35;                         // clearance around sliders
+  const fork = rad(55);                     // angle of the left and right exits, from horizontal
+  const shift = 0.4 * d;                    // travel of a side slider each way from the middle
   // Room for error: how far off a slider may sit, and spare width in any gap.
   const slack = { slider: 0.6, fit: 1.2 };
   const wedge = {
@@ -26,170 +28,218 @@ export function dimensions(marble = 16) {
     // Distance below the fork point. Low enough that the marble always fits
     // between the wedge's tip and the outer wall, measured square to the exit.
     top: (d + slack.fit - track / 2 - (shift - 0.5 - slack.slider) * Math.sin(fork)) / Math.cos(fork),
-    bottom: track / 2 / Math.cos(fork) - 1,         // just above the fixed ridge
+    bottom: track / 2 / Math.cos(fork) - 1, // just above the fixed ridge
   };
-  const board = { floor: 2, slot: 3.4 }; // the slot behind the front floor holds the sliders
+  // A chute slopes at 45 degrees. Turning onto it, the marble passes between
+  // the slope and the edge of the floor it is leaving. That gap, measured
+  // square to the slope, must fit the largest marble with a little to spare,
+  // so the slope starts a little way down.
+  const lead = Math.SQRT2 * (d + 0.7) - deep;
+  const slope = rad(50); // tracks are never shallower than this
   return {
-    board,
-    // How far behind the front board's floor the floor of layer j is.
-    behind: (j) => (j === 0 ? 0 : board.slot + j * (board.floor + track)),
-    // Ramps slope at 45 degrees. Turning onto one, a marble passes between a
-    // corner and the slope, so the slope is set back until that gap, measured
-    // square to it, is a full track wide.
-    setBack: track * (Math.SQRT2 - 1) + 0.2,
-    d, r: d / 2, track, wall, minWall, fork, shift, wedge,
-    pitch: track + wall,
-    // Sideways reach of a fork. It must leave a wall between the two exits,
-    // keep neighbouring wedges apart, and keep a wall between the slanted
-    // tracks of neighbouring forks that share an exit.
-    exit: Math.max((track + wall) / 2, shift + wedge.half + 0.8, (track + minWall) / 2 / Math.sin(fork) + 0.05),
-    // Two switches that share an exit: a marble leaving one must fit past the
-    // other's wedge, even when that wedge is pushed towards it. The gap is
-    // measured square to the slope the marble is rolling down.
+    slope,
+    // Straight run between a chute and the nearest bend. A chute is straight to
+    // its end, so a bend any closer would leave less than a track's width
+    // between the chute's corner and the far wall of the bend.
+    entry: (track / 2) * Math.tan((Math.PI / 2 - slope) / 2) + 0.6,
+    d, r: d / 2, track, deep, wall, mid, back, fit, fork, shift, wedge,
+    chute: { lead, drop: back + 0.3, height: lead + back + 0.3 + 0.5 },
+    exit: Math.max(shift + wedge.half + 0.8, (track + wall) / 2 / Math.sin(fork) + 0.05),
+    // Two forks that share an exit: a marble leaving one must fit past the
+    // other's wedge, even when that wedge is pushed towards it.
     sharedExit: shift + wedge.half + track / Math.sin(fork),
-    entry: 0.95 * d,           // straight run before each switch
-    bin: 1.5 * d,
-    funnel: 1.1 * d,
-    marginLeft: 14, marginRight: 14, marginBottom: 16,
-    minSlope: rad(48),         // tracks are never shallower than this
+    settle: 0.25 * d,  // straight run between the two sliders of a station
+    bin: 1.1 * d,
+    funnel: 0.6 * d,
+    label: 10,
+    rail: 8,           // frame at the sides, holds the screws
+    floor: 1.6, window: 1.6,
+    stop: 3,           // plates at a depth slider's ends that limit its travel
   };
 }
 
-export function layout(diagram, dim) {
-  const { levels } = diagram;
-  const off = (node) => (node.branches ? dim.exit : 0);
-  // Smallest allowed distance between neighbours in each level.
-  const gaps = levels.map((level) => level.slice(1).map((b, i) => {
-    const a = level[i];
-    if (a.right === undefined) return dim.pitch;
-    if (a.right !== b.left) return off(a) + off(b) + dim.pitch;
-    return Math.max(dim.pitch, off(a) + off(b), a.branches && b.branches ? dim.sharedExit : 0);
+export const depthOf = (dim) => dim.window + dim.deep + dim.back + dim.floor;
+
+/**
+ * Lay the diagram out with depth-slider cells `pitch` apart. Gives up and
+ * returns null as soon as the front is sure to cover more than `limit` mm².
+ */
+export function layout(diagram, dim, pitch, limit = Infinity) {
+  const { stations } = diagram, unit = pitch / 2, h = dim.track / 2;
+
+  // How close neighbours in each row may be, in units of half a cell.
+  const rows = [...stations.map((s) => s.nodes), diagram.bins];
+  const rules = rows.map((nodes, k) => nodes.slice(1).map((b, i) => {
+    if (k === stations.length) return { near: true, far: 3 };
+    const a = nodes[i];
+    let need = 0;
+    for (const layer of [FRONT, BACK]) {
+      const p = a.exit[layer], q = b.exit[layer];
+      if (!p !== !q) need = Math.max(need, ((p ?? q).length === 2 ? dim.exit : 0) + (dim.track + dim.wall) / 2); // leave half the room to whoever comes next
+      if (!p || !q) continue;
+      const reach = (p.length === 2 ? dim.exit : 0) + (q.length === 2 ? dim.exit : 0);
+      need = Math.max(need, p.at(-1) !== q[0] ? reach + dim.track + dim.wall : Math.max(reach, p.length === 2 && q.length === 2 ? dim.sharedExit : 0));
+    }
+    // One cell can serve two neighbours if both want the same kind of chute.
+    return { near: a.cells[1] === b.cells[0] && need <= pitch + 1e-9, far: Math.max(4, Math.ceil(need / unit - 1e-9)) };
   }));
 
-  // Pull every node towards its parents and children, keeping the gaps.
-  const xs = levels.map((level) => level.map((_, i) => (i - (level.length - 1) / 2) * dim.pitch));
-  const relax = (k) => {
-    const pulls = levels[k].map(() => []);
-    if (k > 0) {
-      levels[k - 1].forEach((p, i) => {
-        pulls[p.left].push(xs[k - 1][i] - off(p));
-        if (p.branches) pulls[p.right].push(xs[k - 1][i] + off(p));
-      });
-    }
-    if (k < levels.length - 1) {
-      levels[k].forEach((n, i) => {
-        pulls[i].push(xs[k + 1][n.left] + off(n));
-        if (n.branches) pulls[i].push(xs[k + 1][n.right] - off(n));
-      });
-    }
-    xs[k] = separate(pulls.map((p) => p.reduce((a, b) => a + b, 0) / p.length), gaps[k]);
+  // Tracks between rows, as [from, to, sideways offset at the start].
+  const links = stations.map((s) => s.nodes.flatMap((n, from) => [FRONT, BACK].flatMap((layer) => (n.exit[layer] ?? []).map((to, i, all) => (
+    { from, to, layer, side: all.length === 1 ? 0 : i ? 1 : -1 })))));
+  const off = (e) => (e.side * dim.exit) / unit;
+  const at = rows.map((nodes, k) => { let x = 0; const xs = nodes.map((_, i) => (i ? (x += rules[k][i - 1].near ? 2 : rules[k][i - 1].far) : 0)); return xs.map((v) => v - Math.round(x / 2)); });
+  const settle = (k) => {
+    const pulls = rows[k].map(() => []);
+    if (k > 0) for (const e of links[k - 1]) pulls[e.to].push(at[k - 1][e.from] + off(e));
+    if (k < links.length) for (const e of links[k]) pulls[e.from].push(at[k + 1][e.to] - off(e));
+    at[k] = nearest(pulls, rules[k]);
   };
-  for (let round = 0; round < 80; round++) {
-    for (let k = levels.length - 1; k >= 0; k--) relax(k);
-    for (let k = 0; k < levels.length; k++) relax(k);
+  for (let round = 0; round < 10; round++) {
+    for (let k = rows.length - 1; k >= 0; k--) settle(k);
+    for (let k = 0; k < rows.length; k++) settle(k);
   }
+  const xs = at.map((r) => r.map((v) => v * unit));
 
-  // Fit the board around whatever sticks out furthest: a track, a fork or the funnel.
-  const reach = (node, k) => off(node) + dim.track / 2 + dim.wall + (k === 0 ? 7 : 0);
-  const lowest = Math.min(...levels.map((level, k) => xs[k][0] - reach(level[0], k)));
-  const highest = Math.max(...levels.map((level, k) => xs[k].at(-1) + reach(level.at(-1), k)));
-  const shiftX = dim.marginLeft - lowest;
-  const width = highest - lowest + dim.marginLeft + dim.marginRight;
-  for (const row of xs) row.forEach((_, i) => { row[i] += shiftX; });
+  // The frame goes round the widest thing: a fork, a track or a bin. Depth
+  // sliders pass right through it.
+  const reach = (row, k) => {
+    const forks = k < stations.length && stations[k].nodes.some((n) => n.exit.some((e) => e?.length === 2));
+    const side = (forks ? dim.exit : 0) + h + dim.wall;
+    return [row[0] - side, row.at(-1) + side];
+  };
+  const spans = xs.map(reach), low = Math.min(...spans.map((s) => s[0])), high = Math.max(...spans.map((s) => s[1]));
+  const move = dim.rail - low, width = high - low + 2 * dim.rail;
+  for (const row of xs) row.forEach((_, i) => { row[i] += move; });
 
-  // Stack the levels, giving each just enough height for its tracks.
-  const forkHeight = dim.exit * Math.tan(dim.fork);
-  const tracks = [], rows = [], ramps = [];
+  // The least height still to come below each station.
+  const forkRoom = Math.max(dim.settle, 7 + dim.wall - dim.wedge.top) + dim.exit * Math.tan(dim.fork);
+  const least = stations.map((s, k) => dim.chute.height + 2 * dim.fit + dim.entry + (links[k].some((e) => e.side) ? forkRoom : dim.entry)
+    + Math.max(0, ...links[k].map((e) => Math.abs(xs[k][e.from] + e.side * dim.exit - xs[k + 1][e.to]) * Math.tan(dim.slope))));
+  let rest = least.reduce((a, b) => a + b, 0) + dim.bin + dim.label;
+  const tracks = [], sliders = [], strips = [];
   let y = dim.funnel;
-  levels.slice(0, -1).forEach((level, k) => {
-    const forkY = y + dim.entry, exitY = forkY + forkHeight;
-    const edges = level.flatMap((n, i) => (n.branches
-      ? [{ from: i, to: n.left, side: -1, layer: n.leftLayer ?? 0 }, { from: i, to: n.right, side: 1, layer: n.rightLayer ?? 0 }]
-      : [{ from: i, to: n.left, side: 0, layer: n.leftLayer ?? 0 }]));
-    // Ramps cut through to the back, so they start clear of the slider's slot.
-    const deep = edges.some((e) => e.layer);
-    const leaveY = deep ? Math.max(exitY + 1, forkY + dim.wedge.bottom + 5) : exitY + 1;
-    // At 45 degrees, a ramp is as tall as it is deep, plus the set-back.
-    const ramp = (e) => (e.layer ? dim.behind(e.layer) + dim.setBack : 0);
-    // When may a track start and stop moving sideways? Moving early is shorter,
-    // but then it has to steer around the openings of other ramps. Try a few
-    // policies and keep whichever makes this level shortest.
-    const later = (e) => edges.filter((o) => o.layer > e.layer);
-    const slowest = Math.max(...edges.map(ramp));
-    const policies = [
-      { before: () => slowest, after: () => slowest },
-      { before: ramp, after: ramp },
-      { before: (e) => Math.max(ramp(e), later(e).length ? dim.setBack + dim.behind(e.layer) + dim.track : 0), after: (e) => Math.max(ramp(e), ...later(e).map(ramp)) },
-      { before: ramp, after: () => slowest },
-      { before: () => slowest, after: ramp },
-    ];
-    const place = (fall, { before, after }) => edges.map((e) => {
-      const x = xs[k][e.from], out = x + e.side * dim.exit, end = xs[k + 1][e.to], nextY = leaveY + fall, c = dim.setBack;
-      const fork = [[x, y], [x, forkY], [out, exitY]], turn = [out, leaveY + before(e)], arrive = [end, nextY - after(e)];
-      if (!e.layer) {
-        const front = [...fork, turn, arrive, [end, nextY + dim.entry]];
-        return { ...e, level: k, front, back: [], uses: [{ layer: 0, points: front }] };
-      }
-      const depth = dim.behind(e.layer);
-      const back = [[out, leaveY], turn, arrive, [end, nextY - depth + 0.5]];
-      // The ramps also take up room on every board they pass through.
-      const uses = [{ layer: 0, points: [...fork, [out, leaveY + c + dim.track]] }, { layer: 0, points: [[end, nextY - depth - c], [end, nextY + dim.entry]] }, { layer: e.layer, points: back }];
-      for (let i = 1; i < e.layer; i++) {
-        uses.push({ layer: i, points: [[out, leaveY], [out, leaveY + c + dim.behind(i) + dim.track]] }, { layer: i, points: [[end, nextY - depth - c], [end, nextY - dim.behind(i)]] });
-      }
-      return {
-        ...e, level: k, front: [...fork, [out, leaveY + 0.5]], back, uses,
-        ramps: [{ x: out, y: leaveY, depth, way: 'back' }, { x: end, y: nextY - depth, depth, way: 'forward' }],
-      };
+  if (width * (y + rest) > limit) return null;
+  for (const [k, s] of stations.entries()) {
+    const row = xs[k], slot = [y, y + dim.chute.height + 2 * dim.fit];
+    sliders.push({
+      kind: 'depth', variable: s.a, top: y + dim.fit, bottom: slot[1] - dim.fit, slot, pitch,
+      cells: s.nodes.flatMap((n, i) => n.cells.map((layer, bit) => ({ x: row[i] + bit * pitch, layer }))).filter((c, i, all) => !all.slice(0, i).some((o) => Math.abs(o.x - c.x) < 1e-6)),
+      from: -0.3 - dim.stop, to: width + 0.3 + pitch, // between its stops, when pulled out
     });
-    const travel = (e) => Math.abs(xs[k][e.from] + e.side * dim.exit - xs[k + 1][e.to]);
-    let fall = Infinity, placed = null;
-    for (const policy of deep ? policies : policies.slice(0, 1)) {
-      let f = Math.max(2, ...edges.map((e) => travel(e) * Math.tan(dim.minSlope) + policy.before(e) + policy.after(e)));
-      while (f < Math.min(fall, 6000) && !wallsOk(place(f, policy), dim)) f = f * 1.02 + 0.5;
-      if (f < Math.min(fall, 6000)) { fall = f; placed = place(f, policy); }
+    y = slot[1];
+    const start = y - 0.5, forks = links[k].some((e) => e.side);
+    let forkY = null, leave = y + dim.entry;
+    if (forks) {
+      leave = y + forkRoom;
+      forkY = leave - dim.exit * Math.tan(dim.fork);
+      const wedges = s.nodes.flatMap((n, i) => [FRONT, BACK].filter((l) => n.exit[l]?.length === 2).map((layer) => ({ x: row[i], layer })));
+      const xsOf = wedges.map((w) => w.x), end = dim.shift + dim.wedge.half + 3;
+      sliders.push({
+        kind: 'side', variable: s.b, flip: s.flip, forkY, wedges,
+        top: forkY + dim.wedge.top - 3, bottom: forkY + dim.wedge.bottom + 3,
+        slot: [forkY + dim.wedge.top - 3 - dim.fit, forkY + dim.wedge.bottom + 3 + dim.fit],
+        from: Math.min(...xsOf) - end, to: Math.max(...xsOf) + end, // in the middle
+      });
     }
-    if (!placed) throw new Error('could not route the tracks');
-    tracks.push(...placed.map(({ uses, ramps: _, ...t }) => t));
-    ramps.push(...placed.flatMap((e) => e.ramps ?? []));
-    rows.push({
-      variable: diagram.order[k], flipped: diagram.flips[k], forkY,
-      switches: level.map((n, i) => (n.branches ? xs[k][i] : null)).filter((x) => x !== null),
-    });
-    y = leaveY + fall;
-  });
+    const edges = links[k].map((e) => ({ ...e, x0: row[e.from] + e.side * dim.exit, x1: xs[k + 1][e.to] }));
+    const placed = [FRONT, BACK].map((layer) => routeLayer(edges.filter((e) => e.layer === layer), dim));
+    const fall = Math.max(0, ...placed.map((p) => p.fall)), next = leave + fall + dim.entry;
+    for (const { slope, list } of placed) {
+      for (const { x0, x1, wait, ...e } of list) {
+        const head = e.side ? [[row[e.from], start], [row[e.from], forkY], [x0, leave]] : [[x0, start]];
+        const turn = leave + wait, land = turn + Math.abs(x1 - x0) * Math.tan(slope);
+        tracks.push({ ...e, level: k, points: distinct([...head, ...(x0 === x1 ? [] : [[x0, turn], [x1, land]]), [x1, next + 0.5]]) });
+      }
+    }
+    strips.push((leave + next) / 2);
+    y = next;
+    rest -= least[k];
+    if (width * (y + rest) > limit) return null;
+  }
   const binTop = y;
-  const height = binTop + dim.bin + dim.marginBottom;
-  const bins = levels.at(-1).map((n, i) => ({ x: xs.at(-1)[i], fn: n.fn }));
-  const layers = 1 + Math.max(0, ...tracks.map((t) => t.layer));
-  return { width, height, tracks, rows, bins, ramps, layers, binTop, start: xs[0][0], dim };
+  return {
+    width, height: binTop + dim.bin + dim.label, tracks, sliders, strips, binTop, start: xs[0][0], dim, pitch,
+    bins: diagram.bins.map((fn, i) => ({ x: xs.at(-1)[i], fn })),
+  };
 }
 
-/** Do all tracks that lead to different places keep a printable wall between them? */
-function wallsOk(edges, dim) {
-  const apart = dim.track + dim.minWall - 1e-6;
-  for (let i = 0; i < edges.length; i++) {
-    for (let j = i + 1; j < edges.length; j++) {
-      const a = edges[i], b = edges[j];
-      if (a.to === b.to) continue; // these may join anywhere
-      for (const [m, u] of a.uses.entries()) {
-        for (const [n, v] of b.uses.entries()) {
-          if (u.layer !== v.layer) continue;
-          // Two exits of one switch share their start, so compare them after it.
-          const skip = a.from === b.from && m === 0 && n === 0 ? 2 : 0;
-          if (polylineDistance(u.points.slice(skip), v.points.slice(skip)) < apart) return false;
+const distinct = (points) => points.filter(([x, y], i) => !i || Math.hypot(x - points[i - 1][0], y - points[i - 1][1]) > 1e-6);
+
+/**
+ * Decide when each track of one layer moves sideways, and how steeply, so that
+ * walls between them stay thick enough and the whole band is as low as possible.
+ */
+function routeLayer(edges, dim) {
+  let best = null;
+  for (const slope of [dim.slope, rad(58), rad(66), rad(73), rad(79)]) {
+    const list = edges.map((e) => ({ ...e, wait: 0 })), tan = Math.tan(slope);
+    const shape = (e) => { const end = e.wait + Math.abs(e.x1 - e.x0) * tan; return [[e.x0, -0.01], [e.x0, e.wait], [e.x1, end], [e.x1, Math.max(end, 0) + 400]]; };
+    let ok = false;
+    for (let round = 0; round < 250 && !ok; round++) {
+      ok = true;
+      for (let i = 0; i < list.length; i++) {
+        // Compare with the nearest few tracks that lead somewhere else.
+        for (let j = i + 1, seen = 0; j < list.length && seen < 3; j++) {
+          const p = list[i], q = list[j];
+          if (p.to === q.to) continue;
+          seen++;
+          if (polylineDistance(shape(p), shape(q)) >= dim.track + dim.wall - 0.01) continue;
+          ok = false;
+          const right = [p, q].map((e) => Math.sign(e.x1 - e.x0));
+          // The one behind waits for the one in front to get out of the way.
+          if (right[0] > 0 && right[1] >= 0) p.wait += 1;
+          else if (right[1] < 0 && right[0] <= 0) q.wait += 1;
+          else if (right[0] > 0) p.wait += 1;
+          else if (right[1] < 0) q.wait += 1;
+          else { round = 250; }
         }
       }
+      if (best && Math.max(...list.map((e) => e.wait)) > best.fall) break;
     }
+    if (!ok) continue;
+    const fall = Math.max(0, ...list.map((e) => (e.x0 === e.x1 ? 0 : e.wait + Math.abs(e.x1 - e.x0) * tan)));
+    if (!best || fall < best.fall - 1e-9) best = { fall, slope, list };
+    if (!edges.some((e) => e.x0 !== e.x1)) break;
   }
-  return true;
+  if (!best) throw new Error('could not route the tracks');
+  return best;
 }
 
-function polylineDistance(p, q) {
+/**
+ * Integer positions, in order, as close as possible to what each node is pulled
+ * towards. Neighbours must be 2 apart if `near` is allowed, or at least `far`.
+ * Solved exactly by dynamic programming.
+ */
+export function nearest(pulls, rules) {
+  const all = pulls.flat(), room = rules.reduce((s, r) => s + r.far, 0) + 4;
+  const low = Math.floor(Math.min(...all)) - room, size = Math.ceil(Math.max(...all)) + room - low + 1;
+  const cost = pulls.map((p) => { const s = p.reduce((a, b) => a + b, 0), q = p.reduce((a, b) => a + b * b, 0); return (x) => (p.length * x * x - 2 * s * x + q) / Math.max(1, p.length) + 1e-4 * x * x; });
+  let last = new Float64Array(size);
+  for (let i = 0; i < size; i++) last[i] = cost[0](low + i);
+  const from = [];
+  for (let n = 1; n < pulls.length; n++) {
+    const { near, far } = rules[n - 1], now = new Float64Array(size).fill(Infinity), back = new Int32Array(size).fill(-1);
+    let best = Infinity, where = -1;
+    for (let i = 0; i < size; i++) {
+      if (i >= far && last[i - far] < best) { best = last[i - far]; where = i - far; }
+      let c = best, w = where;
+      if (near && i >= 2 && last[i - 2] < c) { c = last[i - 2]; w = i - 2; }
+      if (w >= 0) { now[i] = c + cost[n](low + i); back[i] = w; }
+    }
+    from.push(back); last = now;
+  }
+  let i = last.indexOf(Math.min(...last));
+  const out = [i];
+  for (let n = from.length - 1; n >= 0; n--) { i = from[n][i]; out.unshift(i); }
+  return out.map((v) => v + low);
+}
+
+export function polylineDistance(p, q) {
   let best = Infinity;
   for (let i = 1; i < p.length; i++) {
     for (let j = 1; j < q.length; j++) {
-      // The tracks never cross, so the closest approach is at an endpoint.
+      if (crosses(p[i - 1], p[i], q[j - 1], q[j])) return 0;
       best = Math.min(best, toSegment(p[i - 1], q[j - 1], q[j]), toSegment(p[i], q[j - 1], q[j]),
         toSegment(q[j - 1], p[i - 1], p[i]), toSegment(q[j], p[i - 1], p[i]));
     }
@@ -197,27 +247,11 @@ function polylineDistance(p, q) {
   return best;
 }
 
+const turnOf = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+const crosses = (a, b, c, d) => turnOf(a, b, c) * turnOf(a, b, d) < 0 && turnOf(c, d, a) * turnOf(c, d, b) < 0;
+
 function toSegment([x, y], [ax, ay], [bx, by]) {
   const dx = bx - ax, dy = by - ay;
   const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(x - ax - t * dx, y - ay - t * dy);
-}
-
-/**
- * Closest positions to `wanted` that keep x[i+1] - x[i] >= gaps[i].
- * Subtracting the gaps turns this into isotonic regression, which the
- * pool-adjacent-violators algorithm solves exactly.
- */
-export function separate(wanted, gaps) {
-  const offset = [0];
-  gaps.forEach((g) => offset.push(offset.at(-1) + g));
-  const blocks = [];
-  wanted.forEach((w, i) => {
-    blocks.push({ mean: w - offset[i], count: 1 });
-    while (blocks.length > 1 && blocks.at(-2).mean > blocks.at(-1).mean) {
-      const b = blocks.pop(), a = blocks.pop();
-      blocks.push({ mean: (a.mean * a.count + b.mean * b.count) / (a.count + b.count), count: a.count + b.count });
-    }
-  });
-  return blocks.flatMap((b) => Array(b.count).fill(b.mean)).map((v, i) => v + offset[i]);
 }

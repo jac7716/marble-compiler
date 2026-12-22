@@ -1,6 +1,7 @@
 // STL and ZIP writers, small enough to need no libraries.
 import { buildParts } from './geometry.js';
-import { sliderPosition } from './machine.js';
+import { valueIn } from './machine.js';
+import { depthOf } from './layout.js';
 import { describeInput } from './symbolic.js';
 
 /** Binary STL. Units are millimetres, as slicers expect. */
@@ -65,13 +66,9 @@ export function printFiles(kernel, machine) {
 }
 
 function assembly({ plan, variables, program, answer }, parts) {
-  const { dim } = plan, deep = plan.layers > 1, n = variables.length;
-  const depth = dim.behind(plan.layers - 1) + dim.track + (deep ? dim.board.floor : dim.board.floor + dim.board.slot + 2.4) + 2.4;
-  const sliders = plan.rows.map((row, k) => {
-    const { label } = variables[row.variable], one = sliderPosition(row, 1) < 0;
-    if (!row.switches.length) return `  ${k + 1}. ${label}: not needed, the answer never depends on it`;
-    return `  ${k + 1}. ${label}: push IN for ${one ? 1 : 0}, pull OUT for ${one ? 0 : 1}`;
-  });
+  const { dim } = plan, n = variables.length, depth = depthOf(dim), unused = variables.filter((_, v) => !plan.sliders.some((s) => s.variable === v));
+  const sliders = plan.sliders.map((s, k) => `  ${k + 1}. ${variables[s.variable].label}: push IN for ${valueIn(s)}, pull OUT for ${1 - valueIn(s)}   (${s.kind === 'depth' ? 'forward/backward' : 'left/right'})`);
+  for (const v of unused) sliders.push(`  ${v.label} has no slider: the answer never depends on it`);
   const answers = n > 6 ? ['  Too many to list. Try some in the app.'] : Array.from({ length: 2 ** n }, (_, r) => {
     const bits = variables.map((_, v) => (r >> (n - 1 - v)) & 1);
     return `  ${describeInput(program, variables, bits)}  ->  ${answer(bits)}`;
@@ -85,17 +82,21 @@ ${parts.map((p) => `  ${p.name.padEnd(22)} ${p.size.map((s) => s.toFixed(1)).joi
 
 You also need
   - one ${dim.d} mm marble or ball
-  - ${2 * (2 + plan.rows.length)} M3 screws or lengths of M3 rod, at least ${Math.ceil(depth + 4)} mm long, with nuts
+  - ${2 * (2 + plan.strips.length)} M3 screws or lengths of M3 rod, at least ${Math.ceil(depth + 4)} mm long, with nuts
 
 PRINT
   Print everything flat, as exported. Clear filament or a sheet of acrylic
-  works best for front-window. Clear the slots in the back of board-1.
+  works best for the window. The left/right sliders have wedges on both faces,
+  so print them with supports. The frame of board-front also bridges each
+  forward/backward slider: add supports there if your printer sags.
 
 ASSEMBLE
-  1. Lay board-1 face down. Drop each slider in from the back, in order from
-     the top, so its wedges poke through to the front.
-  2. ${deep ? `Stack board-2${plan.layers > 2 ? ` to board-${plan.layers}` : ''} on its back, in order. Tracks that cross run through ${plan.layers > 2 ? 'them' : 'it'}.` : 'Put on the back cover.'}
-  3. Turn it over, add the front window, and screw it all together. Do not
+  1. Lay board-front face down. From the back, lay in the thin left/right
+     sliders first, so their wedges poke through to the front. Then lay in
+     the thick forward/backward sliders, with their end plates outside the
+     frame.
+  2. Put board-back on top, with its tracks facing down.
+  3. Turn it over, add the window, and screw it all together. Do not
      overtighten: every slider must move freely.
   4. Lean the machine back about 20 degrees from upright.
 

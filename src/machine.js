@@ -1,19 +1,21 @@
-// The moving parts, shared by the simulator and the printable model.
+// The moving parts, shared by the simulator, the view and the printable model.
 
-/** Which way a bar must be pushed for a bit value: -1 is in (left), +1 is out. */
-export function sliderPosition(row, bit) {
-  const marbleGoesRight = Boolean(bit) !== row.flipped;
-  return marbleGoesRight ? -1 : 1;
+export const KNOB = 20;
+
+/**
+ * How far a slider is moved for a bit value, in mm along x. Depth sliders are
+ * pulled out for 0 and pushed in by one cell for 1. Side sliders move either
+ * way from the middle; the marble rolls off the side the wedge is not on.
+ */
+export function sliderOffset(slider, bit, dim) {
+  if (slider.kind === 'depth') return bit ? -slider.pitch : 0;
+  return (Boolean(bit) !== slider.flip ? -1 : 1) * dim.shift;
 }
 
-/** The wedge at slider position -1 (in), 0 or +1 (out). */
-export function wedgePolygon(row, x, position, dim, nudge = 0) {
-  const { half, top, bottom } = dim.wedge, cx = x + position * dim.shift + nudge;
-  return [[cx - 0.5, row.forkY + top], [cx + 0.5, row.forkY + top], [cx + half, row.forkY + bottom], [cx - half, row.forkY + bottom]];
-}
+/** The value a slider stands for when it is pushed all the way in. */
+export const valueIn = (slider) => (slider.kind === 'depth' || !slider.flip ? 1 : 0);
 
-/** Slider dimensions along its length, measured in the middle position. */
-export const FIT = 0.35; // clearance around moving parts
-export const KNOB = 22;
-export const sliderSpan = ({ width, dim }) => ({ start: 10 + FIT + dim.shift, end: width - 10 - FIT - dim.shift, neckEnd: width + dim.shift + 1 });
-export const sliderLength = (plan) => sliderSpan(plan).neckEnd + KNOB - sliderSpan(plan).start;
+/** Where the knob starts, in the slider's own position. It clears the frame when pushed in. */
+export const knobStart = (slider, { width, dim }) => (slider.kind === 'depth' ? slider.to + dim.stop : width + 1 + dim.shift);
+
+export const sliderLength = (slider, plan) => knobStart(slider, plan) + KNOB - slider.from;

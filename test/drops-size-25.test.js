@@ -1,4 +1,4 @@
 import { checkDrops } from './support/physics.js';
-checkDrops('compare', { marble: 25, shape: 'flat', perInput: 8, seed: 15 });
-checkDrops('nim', { marble: 25, shape: 'deep', perInput: 4, seed: 16 });
-checkDrops('gcd', { marble: 25, shape: 'deep', perInput: 3, seed: 17 });
+checkDrops('compare', { marble: 25, perInput: 10, seed: 20 });
+checkDrops('nim', { marble: 25, seed: 21 });
+checkDrops('gcd', { marble: 25, perInput: 4, seed: 22 });

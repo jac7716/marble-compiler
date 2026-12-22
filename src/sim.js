@@ -3,7 +3,7 @@
 // The marble is a solid sphere. It collides with the triangles of the real
 // parts, with bounce, friction and spin, while the machine leans back.
 // Positions are x right, y down, z towards the viewer, in mm and seconds.
-import { sliderPosition } from './machine.js';
+import { sliderOffset } from './machine.js';
 import { rng, coveringInputs } from './diagram.js';
 
 const G = 9810;
@@ -89,7 +89,10 @@ export function createWorld(plan, parts) {
   return {
     plan,
     fixed: parts.filter((p) => p.kind === 'board').map((p) => new Triangles(p, plan.height, reach)),
-    bars: parts.filter((p) => p.kind === 'bar').map((p) => ({ row: p.row, y: plan.rows[p.row].forkY, shape: new Triangles(p, plan.height, reach) })),
+    bars: parts.filter((p) => p.slider !== undefined).map((p) => {
+      const slider = plan.sliders[p.slider];
+      return { slider, index: p.slider, top: slider.top - reach, bottom: slider.bottom + reach, shape: new Triangles(p, plan.height, reach) };
+    }),
   };
 }
 
@@ -101,9 +104,7 @@ export function createRun(world, bits, options = {}) {
   const { plan } = world, { dim } = plan, r = options.radius ?? dim.r;
   const { lean, bounce, friction } = { ...DEFAULT_PHYSICS, ...options.physics };
   const down = G * Math.cos((lean * Math.PI) / 180), into = -G * Math.sin((lean * Math.PI) / 180);
-  const bars = world.bars.map(({ row, y, shape }) => ({
-    y, shape, x: sliderPosition(plan.rows[row], bits[plan.rows[row].variable]) * dim.shift + (options.nudges?.[row] ?? 0),
-  }));
+  const bars = world.bars.map((b) => ({ ...b, x: sliderOffset(b.slider, bits[b.slider.variable], dim) + (options.nudges?.[b.index] ?? 0) }));
   const m = {
     x: plan.start + (options.offset ?? 0), y: r * 0.2, z: r + 0.05, vx: options.vx ?? 0, vy: 0, vz: 0,
     wx: 0, wy: 0, wz: 0, time: 0, radius: r, done: false, bin: null, turn: [0, 0, 0, 1],
@@ -153,8 +154,8 @@ export function createRun(world, bits, options = {}) {
         }
       };
       for (const s of world.fixed) scan(s, 0);
-      for (const b of bars) if (Math.abs(m.y - b.y) < 45) scan(b.shape, b.x);
-      if (m.z + r - dim.track > deepestHit) { deepestHit = m.z + r - dim.track; nx = 0; ny = 0; nz = -1; } // front window
+      for (const b of bars) if (m.y > b.top && m.y < b.bottom) scan(b.shape, b.x);
+      if (m.z + r - dim.deep > deepestHit) { deepestHit = m.z + r - dim.deep; nx = 0; ny = 0; nz = -1; } // front window
       if (deepestHit <= 1e-7) break;
       hit(nx, ny, nz, deepestHit);
     }
@@ -186,7 +187,7 @@ export function randomConditions(random, plan) {
     offset: between(-play / 2, play / 2) * 0.9,
     vx: between(-40, 40),
     radius: plan.dim.r + between(-0.2, 0.2),
-    nudges: plan.rows.map(() => between(-0.6, 0.6)),
+    nudges: plan.sliders.map(() => between(-0.6, 0.6)),
     physics: { lean: between(12, 30), bounce: between(0.2, 0.65), friction: between(0.1, 0.5) },
   };
 }

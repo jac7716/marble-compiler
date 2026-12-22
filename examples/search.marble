@@ -1,0 +1,20 @@
+# Does 1011 appear anywhere in the text?
+# This is the Knuth-Morris-Pratt algorithm: `seen` is how much
+# of the pattern matches so far, so no bit is read twice.
+machine search
+input text: 12
+let pattern = [1, 0, 1, 1]
+let back = [0, 0, 0, 1]
+var seen = 0
+var found = 0
+for i in 11 downto 0 {
+  for again in 1 to 2 {
+    if seen > 0 and text[i] != pattern[seen] { seen = back[seen] }
+  }
+  if text[i] == pattern[seen] { seen += 1 }
+  if seen == 4 {
+    found = 1
+    seen = 0
+  }
+}
+output if found then "YES" else "NO"

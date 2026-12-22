@@ -13,7 +13,9 @@ for i in 15 downto 0 {          # long division, one bit at a time
 output if r == 0 then "YES" else "NO"
 ```
 
-That compiles to three stacked boards, 7 lanes wide, with 16 sliders.
+That compiles to a two-layer machine, 12 columns wide, with 16 sliders. Others in
+[`examples`](examples) find a way through a maze, check brackets, search text, and
+run a tiny computer whose program is set with the sliders.
 
 **[Try it in your browser](https://jac7716.github.io/marble-compiler/)**: write programs,
 turn the machine around, pull it apart, watch it run, and export the STL files.
@@ -29,44 +31,53 @@ and open it.
 | --- | --- | --- |
 | Parse | `src/lang.js` | Lexer and recursive-descent parser |
 | Analyze | `src/symbolic.js` | Runs the program on all inputs at once, using decision diagrams |
-| Optimize | `src/diagram.js` | Searches for a narrow machine, and picks which tracks cross |
-| Lay out | `src/layout.js` | Places switches with isotonic regression, routes tracks and ramps |
-| Shape | `src/geometry.js` | Builds the boards, sliders and covers as solids |
+| Optimize | `src/diagram.js` | Searches for the smallest machine, and picks which way each switch sends the marble |
+| Lay out | `src/layout.js` | Places switches with dynamic programming, routes tracks |
+| Shape | `src/geometry.js` | Builds the boards, sliders and window as solids |
 | Simulate | `src/sim.js` | Rolls a marble over the triangles of those solids, in 3D |
 | Show | `app/view.js` | Draws the same triangles with three.js |
 | Export | `src/export.js` | Writes STL, ZIP and assembly notes |
 
 **One marble, not one per wire.** Marble logic gates have to make marbles meet at
 the right moment. This machine avoids timing completely: each input bit is a
-slider, and the marble's path *is* the computation. At each level it goes left or
-right depending on one bit, and the bin it reaches is the answer.
+slider, and the marble's path *is* the computation. The bin it reaches is the
+answer.
 
-**One slider sets a bit everywhere.** All the wedges on a level belong to the
-same bar, so a level may contain any number of switches and still be one part.
+**Switches go four ways.** The machine has two layers of tracks, front and back.
+One kind of slider is full of 45° chutes and sends the marble forward or backward.
+Another has wedges and sends it left or right. Put together, they read two bits
+and give the marble four ways out. Most stations read just one bit.
+
+**One slider sets a bit everywhere.** All the chutes or wedges for a bit belong to
+the same bar, so it can switch many tracks and still be one part.
 
 **No truth table.** A 16-bit input has 65,536 cases. Instead of trying each one,
 the compiler runs the program once on *functions* of the input bits. Loops are
 unrolled, both sides of each `if` are followed, and equal functions are stored
 once. Two paths can share a track exactly when their remaining functions match.
 
-**Tracks can cross.** On a flat board only neighbouring paths can merge. When
-tracks need to cross, a 45° ramp takes the marble through to a board behind, and
-another brings it forward again. The fewest boards needed is the longest set of
-tracks that all cross each other.
+**Layers can cross.** On a flat board only neighbouring paths can merge. Here the
+front and back tracks pass over each other freely, so each layer can have its own
+order. The next row of switches is the shortest sequence that contains both.
 
-| Program | Lanes on one flat board | Lanes with crossings | Boards |
-| --- | --- | --- | --- |
-| 6-bit Nim | 8 | 3 | 2 |
-| Greatest common divisor, 3 bits each | 24 | 13 | 3 |
-| Tic-tac-toe winner, 9 squares | 27 | 12 | 3 |
-| Divisible by 7, 16 bits | over 64 | 7 | 3 |
+**Less plastic.** Boards are hollow except for a thin rib beside each track.
+Compared with the smaller of the two older designs (left/right switches only, flat
+or with ramps), for a 16 mm marble:
 
-Crossings make a machine narrower but taller, because ramps need room. By default
-the compiler builds whichever version takes up less space.
+| Program | Space | Plastic, if solid |
+| --- | --- | --- |
+| 2-bit adder | 1.6 → 1.3 L | 1,239 → 471 cm³ |
+| 6-bit Nim | 2.5 → 1.1 L | 1,891 → 447 cm³ |
+| Greatest common divisor, 3 bits each | 12.0 → 7.0 L | 9,701 → 1,963 cm³ |
+| Divisible by 7, 16 bits | 82 → 20 L | 69,231 → 5,338 cm³ |
+| Days in a month | 1.6 → 1.9 L | 1,204 → 635 cm³ |
+
+Space is the closed machine, without the slider ends. It is not always smaller:
+a few programs that were already compact stay about the same or grow a little.
 
 **Gaps are rules, not guesses.** Early versions jammed in simulation. The causes
-became formulas in `dimensions()`: for example, the space between a wedge and the
-far wall is measured square to the slope and includes slider and marble error.
+became formulas in `dimensions()`: for example, the space inside a chute is
+measured square to its slope and includes slider and marble error.
 
 ## Language
 
@@ -105,10 +116,11 @@ check that they are watertight and match the design.
 
 ## Limits
 
-- Up to 24 input bits and 64 lanes. Programs whose answer depends on everything at
+- Up to 24 input bits and 64 columns. Programs whose answer depends on everything at
   once, like multiplying two 4-bit numbers, do not fit.
-- Big programs make big machines. The 16-bit example is 3.8 m tall: fine to
-  simulate, not practical to print.
+- Big programs make big machines. The 16-bit example is 1.6 m tall, and most of the
+  harder ones are over 50 cm: fine to simulate, but the boards would have to be cut
+  into tiles to print.
 - The simulation treats all parts as rigid and exactly the designed shape. It does
   not model a slider drifting or a warped print.
 - It computes one answer per drop and remembers nothing between drops.

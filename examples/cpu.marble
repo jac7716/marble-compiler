@@ -1,0 +1,15 @@
+# A computer you program with the sliders. Each instruction
+# is two bits, and works on one number from 0 to 3:
+#   0 nothing   1 add one   2 double   3 square, add one
+# Anything past 3 starts again from 0.
+machine cpu
+input program: 12
+var x = 1
+for step in 0 to 5 {
+  let op = program[2 * step + 1] * 2 + program[2 * step]
+  if op == 1 { x = x + 1 }
+  else if op == 2 { x = x * 2 }
+  else if op == 3 { x = x * x + 1 }
+  x = x % 4
+}
+output x

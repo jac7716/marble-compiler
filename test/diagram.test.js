@@ -2,73 +2,83 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parse } from '../src/lang.js';
 import { analyze, answer } from '../src/symbolic.js';
-import { plans, route, coveringInputs, assignLayers, rng } from '../src/diagram.js';
-import { separate, dimensions, layout } from '../src/layout.js';
+import { design } from '../src/compile.js';
+import { route, landing, coveringInputs, mergeOrders, mergedLength, rng } from '../src/diagram.js';
+import { nearest, dimensions, layout, polylineDistance } from '../src/layout.js';
 import { EXAMPLES } from '../examples/examples.js';
 
 const random = rng(42);
 /** A program that looks its answer up in a random table. */
 const lookup = (n, kinds) => `input x: ${n}\nlet t = [${Array.from({ length: 2 ** n }, () => Math.floor(random() * kinds)).join(', ')}]\noutput t[x]`;
+const programs = [...EXAMPLES.map((e) => e.source), ...Array.from({ length: 25 }, (_, i) => lookup(1 + (i % 5), 2 + (i % 3)))]
+  .map((source) => { const analysis = analyze(parse(source)); return { source, analysis, diagram: design(source, {}, analysis) }; });
 
-const check = (source) => {
-  const a = analyze(parse(source)), n = a.variables.length, found = plans(a);
-  for (const d of Object.values(found)) {
-    for (let i = 0; i < Math.min(2 ** n, 2000); i++) {
-      const row = n <= 11 ? i : Math.floor(random() * 2 ** n), bits = a.variables.map((_, v) => (row >> v) & 1);
-      const path = route(d, bits);
-      assert.equal(a.dd.value[d.levels.at(-1)[path.at(-1)].fn], answer(a, bits));
+test('every machine computes its program', () => {
+  for (const { analysis, diagram } of programs) {
+    const n = analysis.variables.length;
+    for (let i = 0; i < Math.min(2 ** n, 4096); i++) {
+      const row = n <= 12 ? i : Math.floor(random() * 2 ** n), bits = analysis.variables.map((_, v) => (row >> v) & 1);
+      assert.equal(analysis.dd.value[landing(diagram, bits)], answer(analysis, bits));
     }
   }
-  return found;
-};
-
-test('flat and deep machines both compute their program', () => {
-  for (const { source } of EXAMPLES) check(source);
-  for (let i = 0; i < 40; i++) check(lookup(1 + (i % 5), 2 + (i % 3)));
 });
 
-test('an adder needs one lane per possible sum', () => {
-  for (const n of [1, 2, 3, 4]) {
-    const { flat, deep } = check(`input a: ${n}\ninput b: ${n}\noutput a + b`);
-    assert.equal(flat.width, 2 ** (n + 1) - 1);
-    assert.ok(deep.width <= flat.width);
+test('marbles are sent forward, backward, left and right in every example', () => {
+  for (const { analysis, diagram } of programs.slice(0, EXAMPLES.length)) {
+    const seen = new Set();
+    for (const bits of coveringInputs(diagram)) for (const s of route(diagram, bits)) seen.add(`layer ${s.layer}`).add(`side ${s.side}`);
+    for (const way of ['layer 0', 'layer 1', 'side -1', 'side 1']) assert.ok(seen.has(way), `${way} is never used`);
+    assert.equal(new Set(diagram.order).size, analysis.variables.length);
   }
 });
 
-test('tracks on one layer never cross, and no layer is wasted', () => {
-  assert.deepEqual(assignLayers([0, 1, 1, 2]), { layers: [0, 0, 0, 0], count: 1 });
-  assert.deepEqual(assignLayers([2, 1, 0]).count, 3);
+test('an adder needs one column per possible sum', () => {
+  for (const n of [1, 2, 3]) assert.equal(design(`input a: ${n}\ninput b: ${n}\noutput a + b`).width, 2 ** (n + 1) - 1);
+});
+
+test('merged orders contain both orders and are as short as possible', () => {
+  const contains = (all, part) => { let i = 0; for (const x of all) if (x === part[i]) i++; return i === part.length; };
+  const shortest = (a, b) => (!a.length ? b.length : !b.length ? a.length : a[0] === b[0] ? 1 + shortest(a.slice(1), b.slice(1)) : 1 + Math.min(shortest(a.slice(1), b), shortest(a, b.slice(1))));
   for (let i = 0; i < 300; i++) {
-    const targets = Array.from({ length: 12 }, () => Math.floor(random() * 8)), { layers } = assignLayers(targets);
-    for (let a = 0; a < 12; a++) for (let b = a + 1; b < 12; b++) if (layers[a] === layers[b]) assert.ok(targets[a] <= targets[b]);
+    const [a, b] = [0, 1].map(() => Array.from({ length: Math.floor(random() * 7) }, () => Math.floor(random() * 4))), all = mergeOrders(a, b);
+    assert.ok(contains(all, a) && contains(all, b));
+    assert.equal(all.length, shortest(a, b));
+    assert.equal(mergedLength(a, b), all.length);
   }
 });
 
 test('covering inputs use every track', () => {
-  for (const { source } of EXAMPLES) {
-    for (const d of Object.values(plans(analyze(parse(source))))) {
-      const used = new Set();
-      for (const bits of coveringInputs(d)) route(d, bits).forEach((i, k) => { if (k < d.order.length) used.add(`${k},${i},${Boolean(bits[d.order[k]]) !== d.flips[k]}`); });
-      assert.equal(used.size, 2 * d.levels.slice(0, -1).flat().length);
-    }
+  for (const { diagram } of programs) {
+    const used = new Set();
+    for (const bits of coveringInputs(diagram)) route(diagram, bits).forEach((s, k) => used.add(`${k},${s.from},${s.layer},${s.side}`));
+    assert.equal(used.size, diagram.stations.flatMap((s) => s.nodes.flatMap((n) => n.exit.flatMap((e) => e ?? []))).length);
   }
 });
 
-test('separate keeps the gaps and leaves good positions alone', () => {
-  assert.deepEqual(separate([0, 10, 20], [5, 5]), [0, 10, 20]);
-  assert.deepEqual(separate([5, 5], [10]), [0, 10]);
-  for (let i = 0; i < 200; i++) {
-    const want = Array.from({ length: 6 }, () => random() * 50), gaps = Array.from({ length: 5 }, () => random() * 20);
-    const got = separate(want, gaps);
-    gaps.forEach((g, k) => assert.ok(got[k + 1] - got[k] >= g - 1e-9));
+test('nearest positions keep the rules and are the best possible', () => {
+  for (let i = 0; i < 60; i++) {
+    const pulls = Array.from({ length: 3 }, () => [Math.floor(random() * 8), Math.floor(random() * 8)]), rules = [0, 1].map(() => ({ near: random() < 0.5, far: 3 + Math.floor(random() * 3) }));
+    const fits = (x) => rules.every((r, k) => { const g = x[k + 1] - x[k]; return g >= r.far || (r.near && g === 2); });
+    const cost = (x) => x.reduce((s, v, k) => s + pulls[k].reduce((t, p) => t + (v - p) ** 2, 0) / 2 + 1e-4 * v * v, 0);
+    const got = nearest(pulls, rules);
+    assert.ok(fits(got));
+    let best = Infinity;
+    for (let a = -9; a < 16; a++) for (let b = a; b < 20; b++) for (let c = b; c < 26; c++) if (fits([a, b, c])) best = Math.min(best, cost([a, b, c]));
+    assert.ok(cost(got) <= best + 1e-9);
   }
 });
 
-test('random programs can all be routed', () => {
-  for (let i = 0; i < 30; i++) {
-    for (const d of Object.values(plans(analyze(parse(lookup(1 + (i % 5), 3)))))) {
-      const plan = layout(d, dimensions([10, 16, 25][i % 3]));
-      assert.ok(Number.isFinite(plan.height) && plan.tracks.length > 0);
-    }
+test('tracks that lead to different places keep a wall between them', () => {
+  for (const [i, { diagram }] of programs.entries()) {
+    const dim = dimensions([10, 16, 25][i % 3]), { tracks, height } = layout(diagram, dim, dim.track + dim.wall + 0.6);
+    assert.ok(Number.isFinite(height));
+    tracks.forEach((a, p) => {
+      for (const b of tracks.slice(p + 1)) {
+        if (a.level !== b.level || a.layer !== b.layer || a.to === b.to) continue;
+        // The two exits of one switch start together, so skip their fork.
+        const [x, y] = a.from === b.from ? [a.points.slice(2), b.points.slice(2)] : [a.points, b.points];
+        assert.ok(polylineDistance(x, y) >= dim.track + dim.wall - 0.05, `level ${a.level}`);
+      }
+    });
   }
 });

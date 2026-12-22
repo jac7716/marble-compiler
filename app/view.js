@@ -5,10 +5,11 @@ import {
   PerspectiveCamera, Quaternion, Raycaster, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { sliderPosition, KNOB } from '../src/machine.js';
+import { sliderOffset, knobStart, KNOB } from '../src/machine.js';
+import { BACK } from '../src/diagram.js';
 import { binText, knobText } from '../src/geometry.js';
 
-const COLORS = { boards: ['#1f5fbf', '#2f7f93', '#5b62b8', '#34866a', '#7a5aa6'], track: '#dfe9f7', bar: '#f28c1b', cover: '#dfeaf5', text: '#ffffff', knobText: '#3b1f00', hit: '#ffd54a', marble: '#d81b60' };
+const COLORS = { boards: ['#1f5fbf', '#2f7f93'], track: '#dfe9f7', depth: '#f28c1b', side: '#f6cf3a', cover: '#dfeaf5', text: '#ffffff', knobText: '#3b1f00', hit: '#ffd54a', marble: '#d81b60' };
 const LEAN = (20 * Math.PI) / 180;
 const MAX_DOTS = 4000, DOT_GAP = 3;
 const DIRECTIONS = { front: [0, 0.05, 1], angle: [0.5, 0.05, 1], back: [-0.5, 0.05, -1] };
@@ -24,7 +25,7 @@ function faceted({ vertices, triangles }, colorOf) {
   if (colorOf) {
     const n = geometry.attributes.normal.array;
     for (let i = 0; i < position.length; i += 9) {
-      const c = colorOf(n[i + 2], Math.max(position[i + 2], position[i + 5], position[i + 8]));
+      const c = colorOf(n[i + 2], (position[i] + position[i + 3] + position[i + 6]) / 3, (position[i + 1] + position[i + 4] + position[i + 7]) / 3);
       for (let k = 0; k < 9; k += 3) color.set([c.r, c.g, c.b], i + k);
     }
     geometry.setAttribute('color', new BufferAttribute(color, 3));
@@ -35,7 +36,7 @@ function faceted({ vertices, triangles }, colorOf) {
 /** Outlines of a part, leaving out its lettering, which they would clutter. */
 function outlines(geometry, keep) {
   const edges = new EdgesGeometry(geometry, 30), p = edges.attributes.position.array, kept = [];
-  for (let i = 0; i < p.length; i += 6) if (keep(p[i + 1], p[i + 2]) || keep(p[i + 4], p[i + 5])) kept.push(...p.subarray(i, i + 6));
+  for (let i = 0; i < p.length; i += 6) if (keep(p[i], p[i + 1], p[i + 2]) || keep(p[i + 3], p[i + 4], p[i + 5])) kept.push(...p.subarray(i, i + 6));
   edges.setAttribute('position', new BufferAttribute(Float32Array.from(kept), 3));
   return edges;
 }
@@ -83,14 +84,7 @@ export function createView(container, { onSlider }) {
   let plan = null, parts = [], bars = [], hits = [], trail = [], spot = null, apart = 0, gap = 0, follow = null, pending = false, lastFrame = 0;
 
   // Where a point at depth z goes when the boards are pulled apart.
-  const spread = (z) => {
-    const { dim, layers } = plan, depth = dim.r - z;
-    for (let j = 1; j < layers; j++) {
-      const a = dim.behind(j - 1), b = dim.behind(j);
-      if (depth <= b) return -gap * (j - 1 + Math.max(0, (depth - a) / (b - a)));
-    }
-    return -gap * (layers - 1);
-  };
+  const spread = (z) => -gap * Math.max(0, Math.min(1, (plan.dim.r - z) / plan.dim.back));
   const place = (target, [x, y, z]) => target.set(x, plan.height - y, z + spread(z));
 
   const request = () => { if (!pending) { pending = true; requestAnimationFrame(frame); } };
@@ -121,11 +115,11 @@ export function createView(container, { onSlider }) {
   function look(direction = 'angle') {
     if (!plan) return;
     follow = null;
-    const { width, height, dim, layers } = plan, right = width + 2 * dim.shift + KNOB + 1;
+    const { width, height, dim, pitch } = plan, left = -pitch - dim.stop, right = width + pitch + dim.stop + KNOB;
     root.updateMatrixWorld();
-    const back = -dim.behind(layers - 1) - 8 - gap * (layers === 1 ? 1 : layers - 1), front = dim.track + 3 + gap * 0.6;
-    const corners = [0, right].flatMap((x) => [0, height].flatMap((y) => [back, front].map((z) => root.localToWorld(new Vector3(x, y, z)))));
-    const center = root.localToWorld(new Vector3(right / 2, height / 2, (back + front) / 2));
+    const back = -dim.back - dim.floor - gap, front = dim.deep + dim.window + gap * 0.6;
+    const corners = [left, right].flatMap((x) => [0, height].flatMap((y) => [back, front].map((z) => root.localToWorld(new Vector3(x, y, z)))));
+    const center = root.localToWorld(new Vector3((left + right) / 2, height / 2, (back + front) / 2));
     const out = new Vector3(...DIRECTIONS[direction]).normalize(), side = new Vector3(0, 1, 0).cross(out).normalize(), up = out.clone().cross(side);
     const tall = Math.tan((camera.fov * Math.PI) / 360) * 0.95, wide = tall * camera.aspect;
     const distance = Math.max(...corners.map((c) => { c.sub(center); return c.dot(out) + Math.max(Math.abs(c.dot(side)) / wide, Math.abs(c.dot(up)) / tall); }));
@@ -144,19 +138,29 @@ export function createView(container, { onSlider }) {
   function setMachine(machine) {
     parts.forEach((p) => dispose(p.group));
     ({ plan } = machine);
-    const { dim } = plan, track = new Color(COLORS.track);
+    const { dim } = plan, track = new Color(COLORS.track), h = dim.track / 2;
+    // Is a point on the floor of a track, rather than in a hollow beside one?
+    const lines = [0, 1].map((layer) => [
+      ...plan.tracks.filter((t) => t.layer === layer).flatMap(({ points }) => points.slice(1).map((p, i) => [...points[i], ...p])),
+      ...plan.bins.map((b) => [b.x, plan.binTop, b.x, plan.height - dim.label]), [plan.start, 0, plan.start, dim.funnel],
+    ]);
+    const onTrack = (layer, x, y) => lines[layer].some(([ax, ay, bx, by]) => {
+      if (y < ay - h || y > by + h) return false;
+      const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      return Math.hypot(x - ax - t * dx, y - ay - t * dy) < h + 0.1;
+    });
     parts = machine.parts.map((part) => {
-      const group = new Group();
+      const group = new Group(), slider = plan.sliders[part.slider];
       let material, geometry, edges, keep = () => true;
       if (part.kind === 'board') {
-        const base = new Color(COLORS.boards[part.layer % COLORS.boards.length]), top = dim.track - dim.behind(part.layer);
-        geometry = faceted(part, (nz, z) => (nz > 0.3 && z < top - 0.01 ? track : base));
+        const base = new Color(COLORS.boards[part.layer]);
+        geometry = faceted(part, (nz, x, y) => (nz > 0.3 && onTrack(part.layer, x, plan.height - y) ? track : base));
         material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }); edges = '#0c2a55';
-        if (part.layer === 0) keep = (y, z) => z < 0 || y < 1 || y > dim.marginBottom - 1;
-      } else if (part.kind === 'bar') {
-        geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS.bar, roughness: 0.6 }); edges = '#7a3f00';
-        const top = part.low + 8.01;
-        keep = (_, z) => z < top;
+        if (part.layer !== BACK) keep = (x, y, z) => z < 0 || y < 1 || y > dim.label - 1;
+      } else if (slider) {
+        const knob = knobStart(slider, plan) + 0.1;
+        geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS[part.kind], roughness: 0.6 }); edges = '#7a3f00';
+        keep = (x, y, z) => x < knob || z < 8.01;
       } else {
         geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS.cover, transparent: true, opacity: 0.16, roughness: 0.2, depthWrite: false }); edges = '#7f93a8';
       }
@@ -166,29 +170,29 @@ export function createView(container, { onSlider }) {
       root.add(group);
       return { ...part, group, mesh };
     });
-    bars = parts.filter((p) => p.kind === 'bar').map((p) => {
-      const text = knobText(plan, p.row, machine.variables), row = plan.rows[p.row];
-      p.mesh.userData.variable = row.variable;
+    bars = parts.filter((p) => p.slider !== undefined).map((p) => {
+      const text = knobText(plan, p.slider, machine.variables), mover = plan.sliders[p.slider];
+      p.mesh.userData.variable = mover.variable;
       p.group.add(rectangles(text.rects, text.z + 0.04, plan.height, COLORS.knobText));
-      return Object.assign(p, { target: 0, mover: row });
+      return Object.assign(p, { target: 0, mover });
     });
-    const front = parts.find((p) => p.layer === 0).group, h = dim.track / 2;
+    const [front, rear] = [0, BACK].map((layer) => parts.find((p) => p.layer === layer).group);
     hits = plan.bins.map((bin, i) => {
       const text = binText(plan, i);
       if (text.rects.length) front.add(rectangles(text.rects, text.z + 0.1, plan.height, COLORS.text));
-      const hit = rectangles([[bin.x - h, plan.binTop, bin.x + h, plan.binTop + dim.bin]], 0.1, plan.height, COLORS.hit);
+      const hit = rectangles([[bin.x - h, plan.binTop, bin.x + h, plan.binTop + dim.bin]], 0.1 - dim.back, plan.height, COLORS.hit);
       hit.visible = false;
-      front.add(hit);
+      rear.add(hit);
       return hit;
     });
     root.add(marble, dots);
-    canvas.setAttribute('aria-label', `3D marble machine with ${plan.layers} board${plan.layers > 1 ? 's' : ''}, ${bars.length} sliders and ${plan.bins.length} bins`);
+    canvas.setAttribute('aria-label', `3D marble machine with two layers of tracks, ${bars.length} sliders and ${plan.bins.length} bins`);
     clear(); pullApart(apart); look();
   }
 
   function setBits(bits, jump = false) {
     for (const b of bars) {
-      b.target = sliderPosition(b.mover, bits[b.mover.variable]) * plan.dim.shift;
+      b.target = sliderOffset(b.mover, bits[b.mover.variable], plan.dim);
       if (jump) b.group.position.x = b.target;
     }
     request();
@@ -226,7 +230,7 @@ export function createView(container, { onSlider }) {
     // Far enough that each board can be seen past the one in front of it.
     gap = amount * Math.max(110, Math.min(700, plan.width * 1.5));
     for (const p of parts) {
-      p.group.position.z = p.kind === 'board' ? -gap * p.layer : p.kind === 'bar' ? -gap * 0.5 : p.name === 'front-window' ? gap * 0.6 : -gap;
+      p.group.position.z = p.layer === BACK ? -gap : p.slider !== undefined ? -gap * 0.5 : p.kind === 'cover' ? gap * 0.6 : 0;
     }
     trail.forEach((_, i) => putDot(i));
     dots.instanceMatrix.needsUpdate = true;

@@ -1,0 +1,28 @@
+# Six moves through a 4 by 4 maze, two bits each:
+# 0 up, 1 right, 2 down, 3 left. Bumping into a wall wastes
+# the move. Do you get from the top left to the exit?
+#
+#   S . # .      # is a wall
+#   # . # .
+#   . . . E      E is the exit
+#   . # . .
+machine maze
+input moves: 12
+let wall = [0, 0, 1, 0,
+            1, 0, 1, 0,
+            0, 0, 0, 0,
+            0, 1, 0, 0]
+let exit = 11
+var at = 0
+for i in 0 to 5 {
+  let go = moves[2 * i + 1] * 2 + moves[2 * i]
+  let row = at / 4
+  let col = at % 4
+  var next = at
+  if go == 0 and row > 0 { next = at - 4 }
+  if go == 1 and col < 3 { next = at + 1 }
+  if go == 2 and row < 3 { next = at + 4 }
+  if go == 3 and col > 0 { next = at - 1 }
+  if at != exit and not wall[next] { at = next }
+}
+output if at == exit then "OUT" else "LOST"

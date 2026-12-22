@@ -3,7 +3,7 @@ import { loadKernel } from '../src/kernel.js';
 import { compile } from '../src/compile.js';
 import { createWorld, createRun, stressTest, testInputs } from '../src/sim.js';
 import { inputValue } from '../src/symbolic.js';
-import { sliderLength } from '../src/machine.js';
+import { depthOf } from '../src/layout.js';
 import { printFiles, toZip } from '../src/export.js';
 import { EXAMPLES } from '../examples/examples.js';
 import { createView } from './view.js';
@@ -19,25 +19,46 @@ const TALL = 800; // mm; machines above this are easier to watch up close
 
 let kernel, view = null, machine = null, world, bits = [], page = {}, run = null, testing = 0;
 
+let worker = null, showing = '';
+
+/** Find the best arrangement in the background, then build it. */
 function build(start) {
   stopRun(); testing++;
-  const ready = (ok) => {
-    $('source').classList.toggle('bad', !ok); $('board').classList.toggle('stale', !ok);
-    for (const id of ['drop', 'stress', 'download']) $(id).disabled = !ok;
+  worker?.terminate();
+  const source = $('source').value, marble = Number($('marble').value), url = URL.createObjectURL(new Blob([WORKER_SOURCE], { type: 'text/javascript' })), job = new Worker(url);
+  URL.revokeObjectURL(url);
+  worker = job;
+  setReady(false);
+  // Most machines are quick, so only mention the wait if there is one.
+  const note = setTimeout(() => { if (worker === job) { $('error').textContent = 'Looking for the smallest machine…'; $('error').classList.add('busy'); } }, 400);
+  job.onmessage = ({ data }) => {
+    clearTimeout(note); job.terminate();
+    if (worker !== job) return;
+    worker = null;
+    $('error').classList.remove('busy');
+    $('source').classList.toggle('bad', Boolean(data.error));
+    if (data.error) {
+      // Anything but a mistake in the program is a bug, so let it surface.
+      if (data.error.name !== 'CompileError') throw new Error(data.error.message);
+      $('error').textContent = data.error.message[0].toUpperCase() + data.error.message.slice(1) + '.';
+      return;
+    }
+    $('error').textContent = '';
+    show(compile(kernel, source, { marble, diagram: data.diagram }), start);
   };
-  try {
-    const next = compile(kernel, $('source').value, { marble: Number($('marble').value), shape: $('shape').value });
-    const same = machine && next.variables.map((v) => v.label).join() === machine.variables.map((v) => v.label).join();
-    machine = next;
-    if (start || !same) bits = machine.variables.map((v) => Number(((start?.[v.input] ?? 0) & v.weight) > 0));
-  } catch (error) {
-    // Anything but a mistake in the program is a bug, so let it surface.
-    if (error.name !== 'CompileError') throw error;
-    $('error').textContent = error.message[0].toUpperCase() + error.message.slice(1) + '.';
-    ready(false);
-    return;
-  }
-  $('error').textContent = ''; ready(true);
+  job.postMessage({ source, marble });
+}
+
+function setReady(ok) {
+  $('board').classList.toggle('stale', !ok);
+  for (const id of ['drop', 'stress', 'download']) $(id).disabled = !ok;
+}
+
+function show(next, start) {
+  const inputs = next.variables.map((v) => v.label).join();
+  if (start || inputs !== showing) bits = next.variables.map((v) => Number(((start?.[v.input] ?? 0) & v.weight) > 0));
+  machine = next; showing = inputs;
+  setReady(true);
   world = createWorld(machine.plan, machine.parts);
   $('verdict').textContent = '';
   $('follow').checked = machine.plan.height > TALL;
@@ -46,18 +67,18 @@ function build(start) {
 }
 
 function drawFacts() {
-  const { diagram, plan, kind, flatLanes } = machine, used = plan.rows.filter((r) => r.switches.length).length;
-  const flat = kind === 'flat' ? '' : flatLanes ? `, or ${flatLanes} on one flat board` : ', too many for one flat board';
+  const { diagram, plan, parts } = machine, count = (kind) => plan.sliders.filter((s) => s.kind === kind).length;
   const facts = [
-    ['Width', plural(diagram.width, 'lane') + flat],
-    ['Boards', plan.layers === 1 ? '1' : `${plan.layers}, so tracks can cross`],
-    ['Switches', `${diagram.switches} on ${plural(used, 'slider')}`],
+    ['Forward/back', plural(count('depth'), 'slider')],
+    ['Left/right', plural(count('side'), 'slider')],
+    ['Width', plural(diagram.width, 'column')],
+    ['Plastic', `${Math.round(parts.reduce((sum, p) => sum + p.volume, 0) / 1000).toLocaleString()} cm³ if printed solid`],
     ['Searched', plural(diagram.tried, 'arrangement')],
   ];
   $('facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
-  const w = Math.ceil(plan.width), h = Math.ceil(plan.height), longest = Math.max(w, h, Math.ceil(sliderLength(plan)));
+  const [w, h, d] = [plan.width, plan.height, depthOf(plan.dim)].map(Math.ceil), longest = Math.max(...parts.flatMap((p) => p.size));
   const bed = [180, 220, 256, 350].find((b) => longest <= b);
-  $('size').textContent = `${w} × ${h} mm. ${bed ? `All parts fit a ${bed} mm printer.` : 'Too big for most home printers: the boards would have to be cut into tiles first.'}`;
+  $('size').textContent = `${w} × ${h} × ${d} mm, plus the slider ends. ${bed ? `All parts fit a ${bed} mm printer.` : 'Too long for most home printers: the boards would have to be cut into tiles first.'}`;
 }
 
 function drawInputs() {
@@ -66,7 +87,7 @@ function drawInputs() {
   $('inputs').replaceChildren(...program.inputs.map(({ name, width }) => {
     const own = variables.flatMap((v, i) => (v.input === name ? [i] : [])).sort((a, b) => variables[b].weight - variables[a].weight);
     const buttons = own.map((i) => {
-      const b = el('button', { className: 'bit', type: 'button', title: variables[i].label });
+      const b = el('button', { className: machine.plan.sliders.some((x) => x.variable === i && x.kind === 'side') ? 'bit side' : 'bit', type: 'button', title: variables[i].label });
       b.addEventListener('click', () => toggle(i));
       page.bits[i] = b;
       return b;
@@ -193,17 +214,17 @@ function download() {
 
 function open(id) {
   const example = EXAMPLES.find((e) => e.id === id);
-  $('source').value = example.source; $('shape').value = example.shape ?? 'auto';
+  $('source').value = example.source;
   build(example.start);
 }
 
-for (const group of ['Simple', 'Complex']) {
+for (const group of ['Simple', 'Complex', 'Hard']) {
   $('example').append(el('optgroup', { label: group }, ...EXAMPLES.filter((e) => e.group === group).map((e) => el('option', { value: e.id, textContent: e.title }))));
 }
 $('example').addEventListener('change', () => open($('example').value));
 let typing;
 $('source').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => build(), 350); });
-for (const id of ['marble', 'shape']) $(id).addEventListener('change', () => build());
+$('marble').addEventListener('change', () => build());
 $('drop').addEventListener('click', drop);
 $('stress').addEventListener('click', stress);
 $('download').addEventListener('click', download);
@@ -217,5 +238,5 @@ try {
   $('board').replaceChildren(el('p', { textContent: 'This browser cannot show 3D graphics (WebGL is off). Everything else on this page still works.' }));
 }
 kernel = await loadKernel({ wasmBinary: wasm });
-$('example').value = 'nim';
-open('nim');
+$('example').value = 'maze';
+open('maze');

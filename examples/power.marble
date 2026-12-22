@@ -1,0 +1,12 @@
+# base to the power of exponent, modulo 5, by repeated
+# squaring. The same method, with huge numbers, is behind RSA.
+machine power
+input base: 3
+input exponent: 5
+var result = 1
+var square = base % 5
+for i in 0 to 4 {
+  if exponent[i] { result = result * square % 5 }
+  square = square * square % 5
+}
+output result
