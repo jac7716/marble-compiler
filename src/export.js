@@ -67,8 +67,9 @@ export function printFiles(kernel, machine) {
 
 function assembly({ plan, variables, program, answer }, parts) {
   const { dim } = plan, n = variables.length, depth = depthOf(dim), unused = variables.filter((_, v) => !plan.sliders.some((s) => s.variable === v));
-  const sliders = plan.sliders.map((s, k) => `  ${k + 1}. ${variables[s.variable].label}: push IN for ${valueIn(s)}, pull OUT for ${1 - valueIn(s)}   (${s.kind === 'depth' ? 'forward/backward' : 'left/right'})`);
-  for (const v of unused) sliders.push(`  ${v.label} has no slider: the answer never depends on it`);
+  const rods = plan.sliders.some((s) => s.kind === 'rod');
+  const sliders = plan.sliders.map((s, k) => s.kind === 'rod' ? `  ${k + 1}. ${variables[s.variable].label}: TURN until the knob shows the value   (forward/backward)` : `  ${k + 1}. ${variables[s.variable].label}: push IN for ${valueIn(s)}, pull OUT for ${1 - valueIn(s)}   (${s.kind === 'depth' ? 'forward/backward' : 'left/right'})`);
+  for (const v of unused) sliders.push(`  ${v.label} has no switch: the answer never depends on it`);
   const answers = n > 6 ? ['  Too many to list. Try some in the app.'] : Array.from({ length: 2 ** n }, (_, r) => {
     const bits = variables.map((_, v) => (r >> (n - 1 - v)) & 1);
     return `  ${describeInput(program, variables, bits)}  ->  ${answer(bits)}`;
@@ -88,21 +89,21 @@ PRINT
   Print everything flat, as exported. Clear filament or a sheet of acrylic
   works best for the window. The left/right sliders have wedges on both faces,
   so print them with supports. The frame of board-front also bridges each
-  forward/backward slider: add supports there if your printer sags.
+  forward/backward slider: add supports there if your printer sags.${rods ? '\n  Print the rods with supports under the flaps.' : ''}
 
 ASSEMBLE
   1. Lay board-front face down. From the back, lay in the thin left/right
      sliders first, so their wedges poke through to the front. Then lay in
      the thick forward/backward sliders, with their end plates outside the
-     frame.
+     frame.${rods ? '\n     Lay the rods with flaps in their grooves, flaps through the openings.' : ''}
   2. Put board-back on top, with its tracks facing down.
   3. Turn it over, add the window, and screw it all together. Do not
-     overtighten: every slider must move freely.
+     overtighten: every slider${rods ? ' and rod' : ''} must move freely.
   4. Lean the machine back about 20 degrees from upright.
 
 USE
   Set each slider all the way in or all the way out, then drop the marble in
-  the top. The number on each knob is the value when it is pushed in.
+  the top. The number on a slider's knob is the value when it is pushed in.${rods ? '\n  A square knob shows its value now: turn it a quarter turn to change it.' : ''}
 ${sliders.join('\n')}
 
 ANSWERS

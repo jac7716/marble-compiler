@@ -3,12 +3,13 @@
 // The marble is a solid sphere. It collides with the triangles of the real
 // parts, with bounce, friction and spin, while the machine leans back.
 // Positions are x right, y down, z towards the viewer, in mm and seconds.
-import { sliderOffset } from './machine.js';
+import { pose } from './machine.js';
 import { rng, coveringInputs } from './diagram.js';
 
 const G = 9810;
 const STEP = 1 / 4000;
 const CELL = 6;
+const STILL = { x: 0 };
 
 export const DEFAULT_PHYSICS = { lean: 20, bounce: 0.4, friction: 0.3 };
 
@@ -59,29 +60,32 @@ class Triangles {
   }
 }
 
+function put(out, d, o, v, w) {
+  for (let i = 0; i < 3; i++) out[i] = d[o + i] + (d[o + 3 + i] - d[o + i]) * v + (d[o + 6 + i] - d[o + i]) * w;
+}
+
 // Closest point on triangle o of d to (px, py, pz), written to `out`.
 // Ericson, "Real-Time Collision Detection", section 5.1.5.
 function closest(d, o, px, py, pz, out) {
   const ax = d[o], ay = d[o + 1], az = d[o + 2];
   const abx = d[o + 3] - ax, aby = d[o + 4] - ay, abz = d[o + 5] - az, acx = d[o + 6] - ax, acy = d[o + 7] - ay, acz = d[o + 8] - az;
   const apx = px - ax, apy = py - ay, apz = pz - az;
-  const put = (v, w) => { out[0] = ax + abx * v + acx * w; out[1] = ay + aby * v + acy * w; out[2] = az + abz * v + acz * w; };
   const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
-  if (d1 <= 0 && d2 <= 0) return put(0, 0);
+  if (d1 <= 0 && d2 <= 0) return put(out, d, o, 0, 0);
   const bpx = apx - abx, bpy = apy - aby, bpz = apz - abz;
   const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
-  if (d3 >= 0 && d4 <= d3) return put(1, 0);
+  if (d3 >= 0 && d4 <= d3) return put(out, d, o, 1, 0);
   const vc = d1 * d4 - d3 * d2;
-  if (vc <= 0 && d1 >= 0 && d3 <= 0) return put(d1 / (d1 - d3), 0);
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return put(out, d, o, d1 / (d1 - d3), 0);
   const cpx = apx - acx, cpy = apy - acy, cpz = apz - acz;
   const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
-  if (d6 >= 0 && d5 <= d6) return put(0, 1);
+  if (d6 >= 0 && d5 <= d6) return put(out, d, o, 0, 1);
   const vb = d5 * d2 - d1 * d6;
-  if (vb <= 0 && d2 >= 0 && d6 <= 0) return put(0, d2 / (d2 - d6));
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return put(out, d, o, 0, d2 / (d2 - d6));
   const va = d3 * d6 - d5 * d4;
-  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / (d4 - d3 + d5 - d6); return put(1 - w, w); }
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const w = (d4 - d3) / (d4 - d3 + d5 - d6); return put(out, d, o, 1 - w, w); }
   const denom = 1 / (va + vb + vc);
-  return put(vb * denom, vc * denom);
+  return put(out, d, o, vb * denom, vc * denom);
 }
 
 export function createWorld(plan, parts) {
@@ -104,7 +108,14 @@ export function createRun(world, bits, options = {}) {
   const { plan } = world, { dim } = plan, r = options.radius ?? dim.r;
   const { lean, bounce, friction } = { ...DEFAULT_PHYSICS, ...options.physics };
   const down = G * Math.cos((lean * Math.PI) / 180), into = -G * Math.sin((lean * Math.PI) / 180);
-  const bars = world.bars.map((b) => ({ ...b, x: sliderOffset(b.slider, bits[b.slider.variable], dim) + (options.nudges?.[b.index] ?? 0) }));
+  const bars = world.bars.map((b) => {
+    const { x, angle } = pose(b.slider, bits[b.slider.variable], dim), nudge = options.nudges?.[b.index] ?? 0;
+    if (b.slider.kind !== 'rod') return { ...b, x: x + nudge };
+    // A flap can only be off by not leaning all the way over.
+    const toBack = Boolean(bits[b.slider.variable]) !== b.slider.turn, off = (Math.abs(nudge) * 0.13 * dim.d * Math.SQRT2) / dim.flap.swing;
+    const real = angle + (toBack ? -off : off);
+    return { ...b, x, cos: Math.cos(real), sin: Math.sin(real), axisY: b.slider.axis, axisZ: -dim.mid / 2 };
+  });
   const m = {
     x: plan.start + (options.offset ?? 0), y: r * 0.2, z: r + 0.05, vx: options.vx ?? 0, vy: 0, vz: 0,
     wx: 0, wy: 0, wz: 0, time: 0, radius: r, done: false, bin: null, turn: [0, 0, 0, 1],
@@ -143,18 +154,20 @@ export function createRun(world, bits, options = {}) {
     for (let round = 0; round < 4; round++) {
       // Deal with the deepest contact first, then look again.
       let deepestHit = 1e-7, nx = 0, ny = 0, nz = 0;
-      const scan = (shape, shift) => {
-        const x = m.x - shift, d = shape.data, list = shape.near(x, m.y, m.z);
+      const scan = (shape, { x: shift, cos = 1, sin = 0, axisY = 0, axisZ = 0 }) => {
+        // Look at the marble from the part's own position.
+        const ry = m.y - axisY, rz = m.z - axisZ, x = m.x - shift, y = axisY + ry * cos - rz * sin, z = axisZ + ry * sin + rz * cos;
+        const d = shape.data, list = shape.near(x, y, z);
         for (let i = 0; i < list.length; i++) {
-          const o = list[i], plane = (x - d[o]) * d[o + 9] + (m.y - d[o + 1]) * d[o + 10] + (m.z - d[o + 2]) * d[o + 11];
-          if (plane >= r || plane <= -r) continue;
-          closest(d, o, x, m.y, m.z, p);
-          const dx = x - p[0], dy = m.y - p[1], dz = m.z - p[2], dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (r - dist > deepestHit && dist > 1e-9) { deepestHit = r - dist; nx = dx / dist; ny = dy / dist; nz = dz / dist; }
+          const o = list[i], plane = (x - d[o]) * d[o + 9] + (y - d[o + 1]) * d[o + 10] + (z - d[o + 2]) * d[o + 11];
+          if (Math.abs(plane) >= r - deepestHit) continue; // no deeper than what we have
+          closest(d, o, x, y, z, p);
+          const dx = x - p[0], dy = y - p[1], dz = z - p[2], dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (r - dist > deepestHit && dist > 1e-9) { deepestHit = r - dist; nx = dx / dist; ny = (dy * cos + dz * sin) / dist; nz = (dz * cos - dy * sin) / dist; }
         }
       };
-      for (const s of world.fixed) scan(s, 0);
-      for (const b of bars) if (m.y > b.top && m.y < b.bottom) scan(b.shape, b.x);
+      for (const s of world.fixed) scan(s, STILL);
+      for (const b of bars) if (m.y > b.top && m.y < b.bottom) scan(b.shape, b);
       if (m.z + r - dim.deep > deepestHit) { deepestHit = m.z + r - dim.deep; nx = 0; ny = 0; nz = -1; } // front window
       if (deepestHit <= 1e-7) break;
       hit(nx, ny, nz, deepestHit);

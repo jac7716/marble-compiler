@@ -14,8 +14,9 @@ output if r == 0 then "YES" else "NO"
 ```
 
 That compiles to a two-layer machine, 12 columns wide, with 16 sliders. Others in
-[`examples`](examples) find a way through a maze, check brackets, search text, and
-run a tiny computer whose program is set with the sliders.
+[`examples`](examples) find the shortest route between towns, check a password
+against its hash, search text, and run a tiny computer whose program is set with
+the sliders.
 
 **[Try it in your browser](https://jac7716.github.io/marble-compiler/)**: write programs,
 turn the machine around, pull it apart, watch it run, and export the STL files.
@@ -31,9 +32,9 @@ and open it.
 | --- | --- | --- |
 | Parse | `src/lang.js` | Lexer and recursive-descent parser |
 | Analyze | `src/symbolic.js` | Runs the program on all inputs at once, using decision diagrams |
-| Optimize | `src/diagram.js` | Searches for the smallest machine, and picks which way each switch sends the marble |
+| Optimize | `src/diagram.js` | Searches for the smallest machine, and picks the mechanism and directions of each switch |
 | Lay out | `src/layout.js` | Places switches with dynamic programming, routes tracks |
-| Shape | `src/geometry.js` | Builds the boards, sliders and window as solids |
+| Shape | `src/geometry.js` | Builds the boards, sliders, rods and window as solids |
 | Simulate | `src/sim.js` | Rolls a marble over the triangles of those solids, in 3D |
 | Show | `app/view.js` | Draws the same triangles with three.js |
 | Export | `src/export.js` | Writes STL, ZIP and assembly notes |
@@ -44,12 +45,23 @@ slider, and the marble's path *is* the computation. The bin it reaches is the
 answer.
 
 **Switches go four ways.** The machine has two layers of tracks, front and back.
-One kind of slider is full of 45° chutes and sends the marble forward or backward.
-Another has wedges and sends it left or right. Put together, they read two bits
-and give the marble four ways out. Most stations read just one bit.
+One kind of switch sends the marble forward or backward, the other sends it left
+or right. Put together, they read two bits and give the marble four ways out. Most
+stations read just one bit.
 
-**One slider sets a bit everywhere.** All the chutes or wedges for a bit belong to
-the same bar, so it can switch many tracks and still be one part.
+**Two mechanisms, whichever is smaller.** Forward and backward can be done by a
+slider full of 45° chutes, or by a rod with flaps that makes a quarter turn. A flap
+takes half the width of a pair of chutes, but all flaps on a rod turn the same way,
+so a rod can not treat every path differently. The compiler searches with and
+without rods, and only uses them if the machine gets at least 10% smaller.
+
+**Only two layers.** More were tried: 3, 4 and 6, with switches that reach the
+next layer or any layer. Every program that fits two layers came out bigger, because
+depth grew faster than width shrank. For the checksum example, 13 litres became 26
+with three layers and 36 with four.
+
+**One slider sets a bit everywhere.** All the chutes, flaps or wedges for a bit
+belong to the same part, so it can switch many tracks and still be one part.
 
 **No truth table.** A 16-bit input has 65,536 cases. Instead of trying each one,
 the compiler runs the program once on *functions* of the input bits. Loops are

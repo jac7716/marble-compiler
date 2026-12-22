@@ -240,4 +240,83 @@ for pass in 1 to 2 {
 }
 output list[1]
 ` },
+  { id: 'queens', start: { a: 1, b: 3, c: 0, d: 2 }, group: 'Hard', title: 'Four queens', source: `# One queen in each row of a 4 by 4 board. The inputs say
+# which column each is in. Is every queen safe?
+machine queens
+input a: 2
+input b: 2
+input c: 2
+input d: 2
+let queen = [a, b, c, d]
+var clash = 0
+for i in 0 to 2 {
+  for j in i + 1 to 3 {
+    if queen[i] == queen[j] or abs(queen[i] - queen[j]) == j - i { clash = 1 }
+  }
+}
+output if clash then "NO" else "SAFE"
+` },
+  { id: 'roads', start: { open: 127 }, group: 'Hard', title: 'Shortest route', source: `# Seven roads join five towns. Open some of them: how long is
+# the shortest way from town 0 to town 4? (Bellman-Ford)
+machine roads
+input open: 7
+let from = [0, 0, 1, 1, 2, 2, 3]
+let ends = [1, 2, 2, 3, 3, 4, 4]
+let cost = [1, 3, 1, 4, 1, 4, 1]
+var far = [0, 15, 15, 15, 15]
+for round in 1 to 4 {
+  for i in 0 to 6 {
+    if open[i] {
+      far[ends[i]] = min(far[ends[i]], far[from[i]] + cost[i])
+      far[from[i]] = min(far[from[i]], far[ends[i]] + cost[i])
+    }
+  }
+}
+output if far[4] == 15 then "NONE" else far[4]
+` },
+  { id: 'rule110', start: { cells: 8 }, group: 'Hard', title: 'Rule 110', source: `# Seven cells in a row, each on or off. A cell's next state
+# depends on itself and its two neighbours. This rule is known
+# to be able to compute anything. Is the middle cell on after
+# three steps?
+machine rule110
+input cells: 7
+let rule = 110
+var row = cells
+for step in 1 to 3 {
+  var next = 0
+  for i in 1 to 5 {
+    let around = (row >> (i - 1)) & 7
+    next = next | (rule[around] << i)
+  }
+  row = next
+}
+output if row[3] then "ON" else "OFF"
+` },
+  { id: 'lock', start: { code: 2432 }, group: 'Hard', title: 'Password lock', source: `# Scrambles a 12-bit code into a number from 0 to 12: a toy
+# version of how websites store passwords. The lock never holds
+# the code itself, only the scrambled number.
+machine lock
+input code: 12
+var hash = 3
+for i in 0 to 11 {
+  hash = (hash * 5 + code[i] * 3 + 1) % 13
+}
+output if hash == 7 then "OPEN" else "LOCKED"
+` },
+  { id: 'logic', start: { x: 63, use: 255 }, group: 'Hard', title: 'Logic puzzle checker', source: `# Six switches x, and eight rules you can turn on or off. Each
+# rule says: switch a is p, or switch b is q (or both).
+# Are all the rules in use satisfied? (2-SAT)
+machine logic
+input x: 6
+input use: 8
+let a = [0, 1, 2, 3, 4, 5, 0, 2]
+let p = [1, 0, 1, 1, 0, 0, 0, 1]
+let b = [1, 2, 3, 4, 5, 0, 3, 5]
+let q = [0, 1, 0, 1, 1, 1, 1, 0]
+var ok = 1
+for i in 0 to 7 {
+  if use[i] and x[a[i]] != p[i] and x[b[i]] != q[i] { ok = 0 }
+}
+output if ok then "YES" else "NO"
+` },
 ];

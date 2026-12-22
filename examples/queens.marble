@@ -1,0 +1,15 @@
+# One queen in each row of a 4 by 4 board. The inputs say
+# which column each is in. Is every queen safe?
+machine queens
+input a: 2
+input b: 2
+input c: 2
+input d: 2
+let queen = [a, b, c, d]
+var clash = 0
+for i in 0 to 2 {
+  for j in i + 1 to 3 {
+    if queen[i] == queen[j] or abs(queen[i] - queen[j]) == j - i { clash = 1 }
+  }
+}
+output if clash then "NO" else "SAFE"

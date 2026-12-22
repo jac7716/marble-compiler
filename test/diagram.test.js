@@ -32,6 +32,12 @@ test('marbles are sent forward, backward, left and right in every example', () =
   }
 });
 
+test('flaps on one rod all turn the same way, and some examples use them', () => {
+  const rods = programs.flatMap(({ diagram }) => diagram.stations.filter((s) => s.rod));
+  assert.ok(rods.length > 3);
+  for (const { nodes } of rods) assert.equal(new Set(nodes.map((n) => n.cells.join()).filter((c) => c === '0,1' || c === '1,0')).size, 1);
+});
+
 test('an adder needs one column per possible sum', () => {
   for (const n of [1, 2, 3]) assert.equal(design(`input a: ${n}\ninput b: ${n}\noutput a + b`).width, 2 ** (n + 1) - 1);
 });

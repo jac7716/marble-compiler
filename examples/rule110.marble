@@ -1,0 +1,17 @@
+# Seven cells in a row, each on or off. A cell's next state
+# depends on itself and its two neighbours. This rule is known
+# to be able to compute anything. Is the middle cell on after
+# three steps?
+machine rule110
+input cells: 7
+let rule = 110
+var row = cells
+for step in 1 to 3 {
+  var next = 0
+  for i in 1 to 5 {
+    let around = (row >> (i - 1)) & 7
+    next = next | (rule[around] << i)
+  }
+  row = next
+}
+output if row[3] then "ON" else "OFF"

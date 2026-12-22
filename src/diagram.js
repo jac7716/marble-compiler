@@ -1,9 +1,15 @@
 // Turns a program's decision diagram into stations of four-way switches.
 //
 // The machine has a front layer and a back layer of tracks. A station reads one
-// or two input bits. The first slider sends the marble forward or backward,
-// into one of the two layers. The second, if there is one, sends it left or
-// right. So a marble leaves a station by one of four exits.
+// or two input bits. The first sends the marble forward or backward, into one
+// of the two layers. The second, if there is one, sends it left or right. So a
+// marble leaves a station by one of four exits.
+//
+// Forward and backward can be done in two ways. A slider full of chutes can
+// treat every node differently, but most nodes need two chutes side by side. A
+// rod with flaps needs only one place per node, but all its flaps turn the same
+// way, so a 0 must go to the same layer everywhere. Each station uses whichever
+// is expected to make the smaller machine.
 //
 // Tracks in different layers may cross freely; tracks in the same layer may
 // not. Below a station, the front tracks want the next nodes in one order and
@@ -16,6 +22,8 @@
 
 export const MAX_LANES = 64;
 export const FRONT = 0, BACK = 1;
+/** Flaps are only used if they make the machine at least this much smaller. */
+const WORTH = 0.9;
 
 /** Shortest sequence that contains both `a` and `b` as subsequences. */
 export function mergeOrders(a, b) {
@@ -66,7 +74,7 @@ const SPLIT = [[FRONT, BACK], [BACK, FRONT]], PLAIN = [[FRONT, FRONT], [BACK, BA
  * settled by chance, which gives different arrangements to choose from.
  * Returns null if it would be too wide.
  */
-export function arrange({ dd, root, order: base }, order, sizes, { effort = 1, random = null } = {}) {
+export function arrange({ dd, root, order: base }, order, sizes, { effort = 1, random = null, flaps = true, crowd = 20 } = {}) {
   const stations = [];
   let row = [root], k = 0;
   for (const size of sizes) {
@@ -94,29 +102,35 @@ export function arrange({ dd, root, order: base }, order, sizes, { effort = 1, r
       });
       return out;
     };
-    // Neighbours can sit close only if one slider cell can serve both.
-    const cost = (choice, flip) => {
-      let spread = 0;
-      for (let i = 1; i < row.length; i++) spread += size === 2 || parts[i - 1].options[choice[i - 1]][1] !== parts[i].options[choice[i]][0] ? 2 : 1;
-      return mergedLength(...orders(choice, flip)) * 100 + Math.max(0, spread - 4) * 20 + (random ? random() * 130 : 0);
+    // The room a row takes. Forks need two places. With a slider, neighbours
+    // can sit close only if one of its chutes can serve both.
+    const roomOf = (choice, rod) => {
+      let room = 0;
+      for (let i = 1; i < row.length; i++) room += size === 2 || (!rod && parts[i - 1].options[choice[i - 1]][1] !== parts[i].options[choice[i]][0]) ? 2 : 1;
+      return room;
     };
+    const cost = (choice, flip, rod) => mergedLength(...orders(choice, flip)) * 100 + Math.max(0, roomOf(choice, rod) - 4) * crowd + (rod ? 15 : 0) + (random ? random() * 130 : 0);
+    // On a rod, a node that splits has no choice: `turn` 1 sends every 0 to the back.
+    const ways = [{ rod: false }];
+    if (flaps && parts.some((p) => p.options === SPLIT)) ways.push({ rod: true, turn: 0 }, { rod: true, turn: 1 });
     let best = { cost: Infinity };
-    for (const flip of size === 2 ? [0, 1] : [0]) {
+    for (const { rod, turn } of ways) for (const flip of size === 2 ? [0, 1] : [0]) {
+      const free = (i) => !rod || parts[i].options === PLAIN;
       for (const start of effort ? [row.map((_, i) => i % 2), row.map(() => 0)] : [row.map((_, i) => i % 2)]) {
-        const choice = [...start];
-        let now = cost(choice, flip);
+        const choice = start.map((c, i) => (free(i) ? c : turn));
+        let now = cost(choice, flip, rod);
         for (let pass = 0, improved = true; improved && pass < (effort ? 4 : 1); pass++) {
           improved = false;
           for (let i = 0; i < row.length; i++) {
             for (const span of effort ? [1, 2] : [1]) {
-              if (i + span > row.length) continue;
+              if (i + span > row.length || !free(i) || !free(i + span - 1)) continue;
               for (let j = i; j < i + span; j++) choice[j] ^= 1;
-              const c = cost(choice, flip);
+              const c = cost(choice, flip, rod);
               if (c < now) { now = c; improved = true; } else for (let j = i; j < i + span; j++) choice[j] ^= 1;
             }
           }
         }
-        if (now < best.cost) best = { cost: now, choice: [...choice], flip };
+        if (now < best.cost) best = { cost: now, choice: [...choice], flip, rod };
       }
     }
     const { choice, flip } = best, seqs = orders(choice, flip), next = mergeOrders(...seqs);
@@ -135,7 +149,7 @@ export function arrange({ dd, root, order: base }, order, sizes, { effort = 1, r
       }
       return { fn: row[i], cells, exit };
     });
-    stations.push({ a, b, flip: Boolean(flip), nodes });
+    stations.push({ a, b, rod: best.rod, flip: Boolean(flip), room: roomOf(choice, best.rod), nodes });
     row = next;
   }
   const rows = [...stations.map((s) => s.nodes.length), row.length];
@@ -182,54 +196,59 @@ export function plan(analysis, measure) {
       }
     }
   }
-  let best = null, tried = 0;
-  const random = rng(2), four = (sizes) => n < 2 || sizes.includes(2);
+  let tried = 0;
+  const four = (sizes) => n < 2 || sizes.includes(2);
   // A rough guide to the area, from the number of nodes in each row.
-  const rough = (order, sizes) => {
+  const rough = (order, sizes, flaps) => {
     tried++;
-    const d = arrange(analysis, order, sizes, { effort: 0 });
+    const d = arrange(analysis, order, sizes, { effort: 0, flaps });
     if (!d) return Infinity;
-    const rows = [...d.stations.map((s) => (s.b === null ? 1.15 : 2.1) * s.nodes.length), d.bins.length];
-    const height = d.stations.reduce((sum, s, k) => sum + (s.b === null ? 45 : 68) + 3 * rows[k + 1], 45);
+    const rows = [...d.stations.map((s) => (flaps ? s.room + (s.b === null ? 1 : 2) : (s.b === null ? 1.15 : 2.1) * s.nodes.length)), d.bins.length];
+    const height = d.stations.reduce((sum, s, k) => sum + (s.b === null ? 45 : 68) + (s.rod ? 4 : 0) + 3 * rows[k + 1], 45);
     return (Math.max(...rows) + 0.8) * height;
-  };
-  const attempt = (order, sizes, options) => {
-    if (!four(sizes)) return;
-    tried++;
-    const diagram = arrange(analysis, order, sizes, options);
-    if (!diagram) return;
-    const size = measure(diagram, best?.size ?? Infinity);
-    if (!best || size < best.size) best = { size, diagram };
   };
   const pairings = (first) => { const s = first ? [1] : []; let left = n - s.length; for (; left >= 2; left -= 2) s.push(2); if (left) s.push(1); return s; };
   const singles = n > 1 ? [2, ...Array(n - 2).fill(1)] : [1];
-  // Draft the most promising orders, improve the best drafts, build those.
-  let pool = [...seen.values()].filter((x) => x.cost < Infinity).sort((x, y) => x.cost - y.cost).slice(0, n <= 5 ? 120 : 60)
-    .flatMap(({ order }) => (n > 1 ? [pairings(false), pairings(true), singles] : [[1]]).filter(four).map((sizes) => ({ order, sizes, cost: rough(order, sizes) })));
   const top = (list, count) => list.filter((x) => x.cost < Infinity).sort((x, y) => x.cost - y.cost).slice(0, count);
-  pool = top(pool, n <= 5 ? 80 : 20);
-  if (n > 2) {
-    const limit = tried + (n > 10 ? 900 : 1500);
-    for (const start of pool.slice(0, 5)) {
-      let current = start;
-      const deadline = tried + (limit - tried) / 2;
-      for (let stale = 0; stale < 120 && tried < deadline; stale++) {
-        const order = [...current.order], sizes = [...current.sizes], move = random();
-        if (move < 0.7) order.splice(Math.floor(random() * n), 0, order.splice(Math.floor(random() * n), 1)[0]);
-        else {
-          const i = Math.floor(random() * sizes.length);
-          if (sizes[i] === 2) sizes.splice(i, 1, 1, 1); else if (sizes[i + 1] === 1) sizes.splice(i, 2, 2); else if (sizes[i + 1] === 2) sizes.splice(i, 2, 2, 1);
+  const search = (flaps) => {
+    let best = null;
+    const random = rng(2);
+    const attempt = (order, sizes, options) => {
+      if (!four(sizes)) return;
+      tried++;
+      const diagram = arrange(analysis, order, sizes, { flaps, ...options });
+      if (!diagram) return;
+      const size = measure(diagram, best?.size ?? Infinity);
+      if (size < (best?.size ?? Infinity)) best = { size, diagram };
+    };
+    // Draft the most promising orders, improve the best drafts, build those.
+    let pool = [...seen.values()].filter((x) => x.cost < Infinity).sort((x, y) => x.cost - y.cost).slice(0, n <= 5 ? 120 : 60)
+      .flatMap(({ order }) => (n > 1 ? [pairings(false), pairings(true), singles] : [[1]]).filter(four).map((sizes) => ({ order, sizes, cost: rough(order, sizes, flaps) })));
+    pool = top(pool, n <= 5 ? 80 : 20);
+    if (n > 2) {
+      const limit = tried + (n > 10 ? 900 : 1500) / (flaps ? 2 : 1);
+      for (const start of pool.slice(0, 5)) {
+        let current = start;
+        const deadline = tried + (limit - tried) / 2;
+        for (let stale = 0; stale < 120 && tried < deadline; stale++) {
+          const order = [...current.order], sizes = [...current.sizes], move = random();
+          if (move < 0.7) order.splice(Math.floor(random() * n), 0, order.splice(Math.floor(random() * n), 1)[0]);
+          else {
+            const i = Math.floor(random() * sizes.length);
+            if (sizes[i] === 2) sizes.splice(i, 1, 1, 1); else if (sizes[i + 1] === 1) sizes.splice(i, 2, 2); else if (sizes[i + 1] === 2) sizes.splice(i, 2, 2, 1);
+          }
+          if (!four(sizes)) continue;
+          const cost = rough(order, sizes, flaps);
+          if (cost < current.cost) { current = { order, sizes, cost }; pool.push(current); stale = 0; }
         }
-        if (!four(sizes)) continue;
-        const cost = rough(order, sizes);
-        if (cost < current.cost) { current = { order, sizes, cost }; pool.push(current); stale = 0; }
       }
     }
-  }
-  for (const { order, sizes } of top(pool, n <= 5 ? 80 : 20)) attempt(order, sizes);
-  if (!best) return null;
-  for (let i = 0; i < 30; i++) attempt(best.diagram.order, best.diagram.sizes, { random });
-  return { ...best.diagram, tried: seen.size + tried };
+    for (const { order, sizes } of top(pool, n <= 5 ? 80 : 20)) attempt(order, sizes);
+    if (best) for (let i = 0; i < 30; i++) attempt(best.diagram.order, best.diagram.sizes, { random, flaps: flaps && i % 3 > 0, crowd: flaps && i % 3 === 2 ? 45 : 20 });
+    return best;
+  };
+  const plain = search(false), other = search(true), best = !plain || other?.size < plain.size * WORTH ? other : plain;
+  return best && { ...best.diagram, tried: seen.size + tried };
 }
 
 /** Follow the switches. Returns the track taken below every station. */

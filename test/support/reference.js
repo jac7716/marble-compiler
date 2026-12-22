@@ -49,4 +49,28 @@ export const REFERENCE = {
   search: ({ text }) => (text.toString(2).includes('1011') ? 'YES' : 'NO'),
   power: ({ base, exponent }) => Number(BigInt(base) ** BigInt(exponent) % 5n),
   median: ({ a, b, c }) => [a, b, c].sort((x, y) => x - y)[1],
+  queens: (q) => (['1302', '2031'].includes(`${q.a}${q.b}${q.c}${q.d}`) ? 'SAFE' : 'NO'),
+  roads: ({ open }) => {
+    // Try every route that visits no town twice.
+    const roads = [[0, 1, 1], [0, 2, 3], [1, 2, 1], [1, 3, 4], [2, 3, 1], [2, 4, 4], [3, 4, 1]].filter((_, i) => (open >> i) % 2);
+    const walk = (at, been, length) => (at === 4 ? length : Math.min(...roads.flatMap(([p, q, c]) => [[p, q, c], [q, p, c]]).filter(([p, q]) => p === at && !been.includes(q)).map(([, q, c]) => walk(q, [...been, q], length + c))));
+    const best = walk(0, [0], 0);
+    return best === Infinity ? 'NONE' : best;
+  },
+  rule110: ({ cells }) => {
+    const next = { 111: '0', 110: '1', 101: '1', 100: '0', '011': '1', '010': '1', '001': '1', '000': '0' };
+    let row = cells.toString(2).padStart(7, '0');
+    while (row.length > 1) row = Array.from({ length: row.length - 2 }, (_, i) => next[row.slice(i, i + 3)]).join('');
+    return row === '1' ? 'ON' : 'OFF';
+  },
+  lock: ({ code }) => {
+    let sum = 3n * 5n ** 12n;
+    for (let i = 0; i < 12; i++) sum += (3n * BigInt((code >> i) & 1) + 1n) * 5n ** BigInt(11 - i);
+    return sum % 13n === 7n ? 'OPEN' : 'LOCKED';
+  },
+  logic: ({ x, use }) => {
+    const on = (i) => (x >> i) % 2 === 1, off = (i) => !on(i);
+    const rules = [on(0) || off(1), off(1) || on(2), on(2) || off(3), on(3) || on(4), off(4) || on(5), off(5) || on(0), off(0) || on(3), on(2) || off(5)];
+    return rules.every((r, i) => r || !((use >> i) % 2)) ? 'YES' : 'NO';
+  },
 };

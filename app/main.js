@@ -69,16 +69,17 @@ function show(next, start) {
 function drawFacts() {
   const { diagram, plan, parts } = machine, count = (kind) => plan.sliders.filter((s) => s.kind === kind).length;
   const facts = [
-    ['Forward/back', plural(count('depth'), 'slider')],
+    ['Forward/back', [count('depth') && plural(count('depth'), 'slider'), count('rod') && plural(count('rod'), 'turning rod')].filter(Boolean).join(', ')],
     ['Left/right', plural(count('side'), 'slider')],
     ['Width', plural(diagram.width, 'column')],
     ['Plastic', `${Math.round(parts.reduce((sum, p) => sum + p.volume, 0) / 1000).toLocaleString()} cm³ if printed solid`],
     ['Searched', plural(diagram.tried, 'arrangement')],
   ];
+  $('rods').hidden = !count('rod');
   $('facts').replaceChildren(...facts.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
   const [w, h, d] = [plan.width, plan.height, depthOf(plan.dim)].map(Math.ceil), longest = Math.max(...parts.flatMap((p) => p.size));
   const bed = [180, 220, 256, 350].find((b) => longest <= b);
-  $('size').textContent = `${w} × ${h} × ${d} mm, plus the slider ends. ${bed ? `All parts fit a ${bed} mm printer.` : 'Too long for most home printers: the boards would have to be cut into tiles first.'}`;
+  $('size').textContent = `${w} × ${h} × ${d} mm, plus the ends of the sliders and knobs. ${bed ? `All parts fit a ${bed} mm printer.` : 'Too long for most home printers: the boards would have to be cut into tiles first.'}`;
 }
 
 function drawInputs() {
@@ -87,7 +88,7 @@ function drawInputs() {
   $('inputs').replaceChildren(...program.inputs.map(({ name, width }) => {
     const own = variables.flatMap((v, i) => (v.input === name ? [i] : [])).sort((a, b) => variables[b].weight - variables[a].weight);
     const buttons = own.map((i) => {
-      const b = el('button', { className: machine.plan.sliders.some((x) => x.variable === i && x.kind === 'side') ? 'bit side' : 'bit', type: 'button', title: variables[i].label });
+      const b = el('button', { className: `bit ${machine.plan.sliders.find((x) => x.variable === i)?.kind ?? ''}`, type: 'button', title: variables[i].label });
       b.addEventListener('click', () => toggle(i));
       page.bits[i] = b;
       return b;

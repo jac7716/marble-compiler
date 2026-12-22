@@ -1,9 +1,12 @@
 // Places the machine in space. Units are millimetres; x points right, y down
 // and z towards the viewer. The front layer's floor is z = 0.
 //
-// Every station starts with a depth slider: a bar as deep as both layers, full
-// of chutes. Whichever layer a marble arrives in, the chute above it leads to
-// the front or to the back. A side slider may follow. It lies inside the wall
+// Every station starts in one of two ways. A depth slider is a bar as deep as
+// both layers, full of chutes. Whichever layer a marble arrives in, the chute
+// above it leads to the front or to the back. A rod does the same with flaps. It
+// runs across the machine inside the wall between the layers. A flap leaning
+// back sends marbles to the front, and one leaning forward sends them to the
+// back. A side slider may follow. It lies inside the wall
 // between the layers, with a wedge into each, and the marble rolls off the far
 // side of the wedge.
 import { FRONT, BACK } from './diagram.js';
@@ -11,12 +14,12 @@ import { FRONT, BACK } from './diagram.js';
 const rad = (deg) => (deg * Math.PI) / 180;
 
 /** All dimensions, derived from the marble's diameter. */
-export function dimensions(marble = 16) {
+export function dimensions(marble = 16, rods = false) {
   const d = marble;
   const track = d + Math.max(1.2, 0.1 * d); // channel width
   const deep = d + 0.9;                     // channel depth
   const wall = 1.6;                         // thinnest wall anywhere
-  const mid = 3;                            // wall between the layers; holds the side sliders
+  const mid = rods ? 4.6 : 3;               // wall between the layers; holds the rods and side sliders
   const back = deep + mid;                  // how far the back layer's floor is behind the front's
   const fit = 0.35;                         // clearance around sliders
   const fork = rad(55);                     // angle of the left and right exits, from horizontal
@@ -35,6 +38,14 @@ export function dimensions(marble = 16) {
   // square to the slope, must fit the largest marble with a little to spare,
   // so the slope starts a little way down.
   const lead = Math.SQRT2 * (d + 0.7) - deep;
+  // A flap's slope starts lower still: it may not be quite home, and it needs
+  // room to swing past the wall above it.
+  // Marbles roll on both of its faces, so it is a teardrop around its rod: `tip`
+  // is half its thickness at the far end.
+  const rod = { r: 2, tip: 0.8 };
+  const below = deep + mid / 2 + rod.r * Math.SQRT2; // from the top of the slope to the rod
+  const arm = (deep - 0.3 + mid / 2) * Math.SQRT2 - rod.tip, swing = Math.hypot(arm, rod.tip);
+  const high = Math.max(Math.SQRT2 * (d + 1.7) - deep, swing + 0.4 - below);
   const slope = rad(50); // tracks are never shallower than this
   return {
     slope,
@@ -44,6 +55,7 @@ export function dimensions(marble = 16) {
     entry: (track / 2) * Math.tan((Math.PI / 2 - slope) / 2) + 0.6,
     d, r: d / 2, track, deep, wall, mid, back, fit, fork, shift, wedge,
     chute: { lead, drop: back + 0.3, height: lead + back + 0.3 + 0.5 },
+    flap: { ...rod, lead: high, arm, swing, axis: high + below, height: high + below + rod.r + fit },
     exit: Math.max(shift + wedge.half + 0.8, (track + wall) / 2 / Math.sin(fork) + 0.05),
     // Two forks that share an exit: a marble leaving one must fit past the
     // other's wedge, even when that wedge is pushed towards it.
@@ -81,8 +93,13 @@ export function layout(diagram, dim, pitch, limit = Infinity) {
       need = Math.max(need, p.at(-1) !== q[0] ? reach + dim.track + dim.wall : Math.max(reach, p.length === 2 && q.length === 2 ? dim.sharedExit : 0));
     }
     // One cell can serve two neighbours if both want the same kind of chute.
+    if (stations[k].rod) return { near: need <= pitch + 1e-9, far: Math.max(2, Math.ceil(need / unit - 1e-9)) };
     return { near: a.cells[1] === b.cells[0] && need <= pitch + 1e-9, far: Math.max(4, Math.ceil(need / unit - 1e-9)) };
   }));
+
+  // Even with no sideways tracks at all, it can not be smaller than this.
+  const narrowest = Math.max(...rules.map((row) => row.reduce((sum, g) => sum + (g.near ? 2 : g.far), 0) * unit)) + dim.track + 2 * (dim.wall + dim.rail);
+  if (narrowest * (stations.length * (dim.chute.height + 2 * dim.entry) + dim.funnel + dim.bin + dim.label) > limit) return null;
 
   // Tracks between rows, as [from, to, sideways offset at the start].
   const links = stations.map((s) => s.nodes.flatMap((n, from) => [FRONT, BACK].flatMap((layer) => (n.exit[layer] ?? []).map((to, i, all) => (
@@ -93,11 +110,15 @@ export function layout(diagram, dim, pitch, limit = Infinity) {
     const pulls = rows[k].map(() => []);
     if (k > 0) for (const e of links[k - 1]) pulls[e.to].push(at[k - 1][e.from] + off(e));
     if (k < links.length) for (const e of links[k]) pulls[e.from].push(at[k + 1][e.to] - off(e));
-    at[k] = nearest(pulls, rules[k]);
+    const next = nearest(pulls, rules[k]), moved = next.some((x, i) => x !== at[k][i]);
+    at[k] = next;
+    return moved;
   };
   for (let round = 0; round < 10; round++) {
-    for (let k = rows.length - 1; k >= 0; k--) settle(k);
-    for (let k = 0; k < rows.length; k++) settle(k);
+    let moved = false;
+    for (let k = rows.length - 1; k >= 0; k--) moved = settle(k) || moved;
+    for (let k = 0; k < rows.length; k++) moved = settle(k) || moved;
+    if (!moved) break;
   }
   const xs = at.map((r) => r.map((v) => v * unit));
 
@@ -113,16 +134,26 @@ export function layout(diagram, dim, pitch, limit = Infinity) {
   for (const row of xs) row.forEach((_, i) => { row[i] += move; });
 
   // The least height still to come below each station.
-  const forkRoom = Math.max(dim.settle, 7 + dim.wall - dim.wedge.top) + dim.exit * Math.tan(dim.fork);
-  const least = stations.map((s, k) => dim.chute.height + 2 * dim.fit + dim.entry + (links[k].some((e) => e.side) ? forkRoom : dim.entry)
+  const middle = (dim.wedge.top + dim.wedge.bottom) / 2;
+  const forkRooms = stations.map((s) => Math.max(dim.settle, 7 + dim.wall - dim.wedge.top, s.rod ? 16 - dim.flap.r - middle : 0) + dim.exit * Math.tan(dim.fork)); // knobs must not touch
+  const tall = (s) => (s.rod ? dim.flap.height : dim.chute.height + 2 * dim.fit);
+  const least = stations.map((s, k) => tall(s) + dim.entry + (links[k].some((e) => e.side) ? forkRooms[k] : dim.entry)
     + Math.max(0, ...links[k].map((e) => Math.abs(xs[k][e.from] + e.side * dim.exit - xs[k + 1][e.to]) * Math.tan(dim.slope))));
   let rest = least.reduce((a, b) => a + b, 0) + dim.bin + dim.label;
   const tracks = [], sliders = [], strips = [];
   let y = dim.funnel;
   if (width * (y + rest) > limit) return null;
   for (const [k, s] of stations.entries()) {
-    const row = xs[k], slot = [y, y + dim.chute.height + 2 * dim.fit];
-    sliders.push({
+    const row = xs[k], slot = [y, y + tall(s)];
+    if (s.rod) {
+      const flaps = [], chutes = [];
+      s.nodes.forEach((n, i) => (n.cells[0] === n.cells[1] ? chutes.push({ x: row[i], layer: n.cells[0] }) : flaps.push({ x: row[i] })));
+      const turn = s.nodes.find((n) => n.cells[0] !== n.cells[1]).cells[0] === BACK;
+      sliders.push({
+        kind: 'rod', variable: s.a, turn, axis: y + dim.flap.axis, slot, flaps, chutes,
+        top: slot[1] - dim.fit - dim.flap.r - dim.flap.swing, bottom: slot[1], from: Math.min(...flaps.map((f) => f.x)) - h - 2,
+      });
+    } else sliders.push({
       kind: 'depth', variable: s.a, top: y + dim.fit, bottom: slot[1] - dim.fit, slot, pitch,
       cells: s.nodes.flatMap((n, i) => n.cells.map((layer, bit) => ({ x: row[i] + bit * pitch, layer }))).filter((c, i, all) => !all.slice(0, i).some((o) => Math.abs(o.x - c.x) < 1e-6)),
       from: -0.3 - dim.stop, to: width + 0.3 + pitch, // between its stops, when pulled out
@@ -131,7 +162,7 @@ export function layout(diagram, dim, pitch, limit = Infinity) {
     const start = y - 0.5, forks = links[k].some((e) => e.side);
     let forkY = null, leave = y + dim.entry;
     if (forks) {
-      leave = y + forkRoom;
+      leave = y + forkRooms[k];
       forkY = leave - dim.exit * Math.tan(dim.fork);
       const wedges = s.nodes.flatMap((n, i) => [FRONT, BACK].filter((l) => n.exit[l]?.length === 2).map((layer) => ({ x: row[i], layer })));
       const xsOf = wedges.map((w) => w.x), end = dim.shift + dim.wedge.half + 3;
@@ -214,18 +245,20 @@ function routeLayer(edges, dim) {
 export function nearest(pulls, rules) {
   const all = pulls.flat(), room = rules.reduce((s, r) => s + r.far, 0) + 4;
   const low = Math.floor(Math.min(...all)) - room, size = Math.ceil(Math.max(...all)) + room - low + 1;
-  const cost = pulls.map((p) => { const s = p.reduce((a, b) => a + b, 0), q = p.reduce((a, b) => a + b * b, 0); return (x) => (p.length * x * x - 2 * s * x + q) / Math.max(1, p.length) + 1e-4 * x * x; });
-  let last = new Float64Array(size);
-  for (let i = 0; i < size; i++) last[i] = cost[0](low + i);
+  // The cost of position x is a·x² - b·x, plus something that does not matter.
+  const cost = (p) => { let a = 0, b = 0; for (const v of p) { a++; b += v; } const n = Math.max(1, a); return [a / n + 1e-4, (2 * b) / n]; };
+  let last = new Float64Array(size), [a, b] = cost(pulls[0]);
+  for (let i = 0, x = low; i < size; i++, x++) last[i] = (a * x - b) * x;
   const from = [];
   for (let n = 1; n < pulls.length; n++) {
     const { near, far } = rules[n - 1], now = new Float64Array(size).fill(Infinity), back = new Int32Array(size).fill(-1);
+    [a, b] = cost(pulls[n]);
     let best = Infinity, where = -1;
-    for (let i = 0; i < size; i++) {
+    for (let i = near ? Math.min(2, far) : far, x = low + i; i < size; i++, x++) {
       if (i >= far && last[i - far] < best) { best = last[i - far]; where = i - far; }
       let c = best, w = where;
-      if (near && i >= 2 && last[i - 2] < c) { c = last[i - 2]; w = i - 2; }
-      if (w >= 0) { now[i] = c + cost[n](low + i); back[i] = w; }
+      if (near && last[i - 2] < c) { c = last[i - 2]; w = i - 2; }
+      if (w >= 0) { now[i] = c + (a * x - b) * x; back[i] = w; }
     }
     from.push(back); last = now;
   }

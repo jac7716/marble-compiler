@@ -12,10 +12,19 @@ export function sliderOffset(slider, bit, dim) {
   return (Boolean(bit) !== slider.flip ? -1 : 1) * dim.shift;
 }
 
+/**
+ * How far a part is moved and turned for a bit value: `x` in mm, `angle` in
+ * radians. Rods make a quarter turn. A positive angle tips flaps to the front.
+ */
+export function pose(part, bit, dim) {
+  if (part.kind === 'rod') return { x: 0, angle: bit ? (part.turn ? -1 : 1) * Math.PI / 2 : 0 };
+  return { x: sliderOffset(part, bit, dim), angle: 0 };
+}
+
 /** The value a slider stands for when it is pushed all the way in. */
 export const valueIn = (slider) => (slider.kind === 'depth' || !slider.flip ? 1 : 0);
 
 /** Where the knob starts, in the slider's own position. It clears the frame when pushed in. */
-export const knobStart = (slider, { width, dim }) => (slider.kind === 'depth' ? slider.to + dim.stop : width + 1 + dim.shift);
+export const knobStart = (slider, { width, dim }) => slider.kind === 'rod' ? width + 1 : (slider.kind === 'depth' ? slider.to + dim.stop : width + 1 + dim.shift);
 
 export const sliderLength = (slider, plan) => knobStart(slider, plan) + KNOB - slider.from;

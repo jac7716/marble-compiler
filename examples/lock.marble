@@ -1,0 +1,10 @@
+# Scrambles a 12-bit code into a number from 0 to 12: a toy
+# version of how websites store passwords. The lock never holds
+# the code itself, only the scrambled number.
+machine lock
+input code: 12
+var hash = 3
+for i in 0 to 11 {
+  hash = (hash * 5 + code[i] * 3 + 1) % 13
+}
+output if hash == 7 then "OPEN" else "LOCKED"

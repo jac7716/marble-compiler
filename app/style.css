@@ -35,8 +35,9 @@ code { font: 13px "Cascadia Code", Consolas, ui-monospace, monospace; }
 .input b { font-weight: 600; } .input output { min-width: 1.4em; color: var(--soft); font-variant-numeric: tabular-nums; }
 .bit { width: 38px; height: 38px; padding: 0; font: 600 17px "Cascadia Code", Consolas, ui-monospace, monospace; }
 .bit[aria-pressed=true] { background: var(--bar); border-color: var(--bar); color: var(--bar-ink); }
-.swatch { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border-radius: 3px; } .swatch.depth { background: var(--bar); } .swatch.side { background: #f6cf3a; }
+.swatch { display: inline-block; width: 11px; height: 11px; margin-right: 5px; border-radius: 3px; } .swatch.depth { background: var(--bar); } .swatch.side { background: #f6cf3a; } .swatch.rod { background: #4fb36a; }
 .bit.side[aria-pressed=true] { background: #f6cf3a; border-color: #dcb41c; }
+.bit.rod[aria-pressed=true] { background: #4fb36a; border-color: #35874c; }
 .view { margin-top: 12px; } .view + .note { margin: 8px 0 0; }
 .group { display: flex; } .group button { border-radius: 0; margin-left: -1px; } .group button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; } .group button:last-child { border-radius: 0 6px 6px 0; }
 input[type=range] { accent-color: var(--bar); width: 130px; }

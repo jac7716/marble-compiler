@@ -5,11 +5,11 @@ import {
   PerspectiveCamera, Quaternion, Raycaster, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { sliderOffset, knobStart, KNOB } from '../src/machine.js';
+import { pose, knobStart, KNOB } from '../src/machine.js';
 import { BACK } from '../src/diagram.js';
 import { binText, knobText } from '../src/geometry.js';
 
-const COLORS = { boards: ['#1f5fbf', '#2f7f93'], track: '#dfe9f7', depth: '#f28c1b', side: '#f6cf3a', cover: '#dfeaf5', text: '#ffffff', knobText: '#3b1f00', hit: '#ffd54a', marble: '#d81b60' };
+const COLORS = { boards: ['#1f5fbf', '#2f7f93'], track: '#dfe9f7', depth: '#f28c1b', side: '#f6cf3a', rod: '#4fb36a', cover: '#dfeaf5', text: '#ffffff', knobText: '#3b1f00', hit: '#ffd54a', marble: '#d81b60' };
 const LEAN = (20 * Math.PI) / 180;
 const MAX_DOTS = 4000, DOT_GAP = 3;
 const DIRECTIONS = { front: [0, 0.05, 1], angle: [0.5, 0.05, 1], back: [-0.5, 0.05, -1] };
@@ -87,16 +87,24 @@ export function createView(container, { onSlider }) {
   const spread = (z) => -gap * Math.max(0, Math.min(1, (plan.dim.r - z) / plan.dim.back));
   const place = (target, [x, y, z]) => target.set(x, plan.height - y, z + spread(z));
 
+  /** Slide or turn a part to where it should be: `way` 0 is bit 0, 1 is bit 1. */
+  function putBar({ group, mover, way, baseZ }) {
+    const p = pose(mover, 0, plan.dim), q = pose(mover, 1, plan.dim), angle = p.angle + way * (q.angle - p.angle), y = plan.height - (mover.axis ?? 0), z = -plan.dim.mid / 2;
+    group.rotation.x = angle;
+    group.position.set(p.x + way * (q.x - p.x), y - y * Math.cos(angle) + z * Math.sin(angle), baseZ + z - y * Math.sin(angle) - z * Math.cos(angle));
+  }
+
   const request = () => { if (!pending) { pending = true; requestAnimationFrame(frame); } };
   function frame(now) {
     pending = false;
     const dt = Math.min(0.05, (now - lastFrame) / 1000); lastFrame = now;
     let moving = false;
     for (const b of bars) {
-      const left = b.target - b.group.position.x;
+      const left = b.target - b.way;
       if (!left) continue;
-      if (calm.matches || Math.abs(left) < 0.05) b.group.position.x = b.target;
-      else { b.group.position.x += left * (1 - Math.exp(-dt * 18)); moving = true; }
+      if (calm.matches || Math.abs(left) < 0.003) b.way = b.target;
+      else { b.way += left * (1 - Math.exp(-dt * 18)); moving = true; }
+      putBar(b);
     }
     if (follow && spot) {
       const goal = root.localToWorld(place(new Vector3(), spot)), ease = 1 - Math.exp(-dt * 9);
@@ -160,7 +168,8 @@ export function createView(container, { onSlider }) {
       } else if (slider) {
         const knob = knobStart(slider, plan) + 0.1;
         geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS[part.kind], roughness: 0.6 }); edges = '#7a3f00';
-        keep = (x, y, z) => x < knob || z < 8.01;
+        const level = slider.kind === 'rod' ? 5.51 - dim.mid / 2 : 8.01;
+        keep = (x, y, z) => x < knob || (z < level && (slider.kind !== 'rod' || Math.abs(plan.height - y - slider.axis) < 5.51));
       } else {
         geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS.cover, transparent: true, opacity: 0.16, roughness: 0.2, depthWrite: false }); edges = '#7f93a8';
       }
@@ -171,10 +180,15 @@ export function createView(container, { onSlider }) {
       return { ...part, group, mesh };
     });
     bars = parts.filter((p) => p.slider !== undefined).map((p) => {
-      const text = knobText(plan, p.slider, machine.variables), mover = plan.sliders[p.slider];
+      const mover = plan.sliders[p.slider];
       p.mesh.userData.variable = mover.variable;
-      p.group.add(rectangles(text.rects, text.z + 0.04, plan.height, COLORS.knobText));
-      return Object.assign(p, { target: 0, mover });
+      for (const { rects, z, angle } of knobText(plan, p.slider, machine.variables)) {
+        const face = new Group();
+        face.add(rectangles(rects, z + 0.04, plan.height, COLORS.knobText));
+        if (angle) putBar({ group: face, mover, way: angle / (pose(mover, 1, dim).angle || 1), baseZ: 0 });
+        p.group.add(face);
+      }
+      return Object.assign(p, { target: 0, way: 0, baseZ: 0, mover });
     });
     const [front, rear] = [0, BACK].map((layer) => parts.find((p) => p.layer === layer).group);
     hits = plan.bins.map((bin, i) => {
@@ -186,14 +200,14 @@ export function createView(container, { onSlider }) {
       return hit;
     });
     root.add(marble, dots);
-    canvas.setAttribute('aria-label', `3D marble machine with two layers of tracks, ${bars.length} sliders and ${plan.bins.length} bins`);
+    canvas.setAttribute('aria-label', `3D marble machine with two layers of tracks, ${bars.length} sliders and rods, and ${plan.bins.length} bins`);
     clear(); pullApart(apart); look();
   }
 
   function setBits(bits, jump = false) {
     for (const b of bars) {
-      b.target = sliderOffset(b.mover, bits[b.mover.variable], plan.dim);
-      if (jump) b.group.position.x = b.target;
+      b.target = bits[b.mover.variable] ? 1 : 0;
+      if (jump) { b.way = b.target; putBar(b); }
     }
     request();
   }
@@ -230,7 +244,7 @@ export function createView(container, { onSlider }) {
     // Far enough that each board can be seen past the one in front of it.
     gap = amount * Math.max(110, Math.min(700, plan.width * 1.5));
     for (const p of parts) {
-      p.group.position.z = p.layer === BACK ? -gap : p.slider !== undefined ? -gap * 0.5 : p.kind === 'cover' ? gap * 0.6 : 0;
+      if (p.mover) { p.baseZ = -gap * 0.5; putBar(p); } else p.group.position.z = p.layer === BACK ? -gap : p.kind === 'cover' ? gap * 0.6 : 0;
     }
     trail.forEach((_, i) => putDot(i));
     dots.instanceMatrix.needsUpdate = true;
@@ -238,7 +252,7 @@ export function createView(container, { onSlider }) {
     request();
   }
 
-  // A click on a slider flips it; a drag turns the machine.
+  // A click on a slider or rod flips it; a drag turns the machine.
   const ray = new Raycaster(), pointer = new Vector2();
   const sliderAt = (event) => {
     const box = canvas.getBoundingClientRect();

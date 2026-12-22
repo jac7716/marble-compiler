@@ -24,7 +24,7 @@ try {
   const { diagram, plan } = machine;
   const count = (kind) => plan.sliders.filter((s) => s.kind === kind).length;
   console.log(`columns   ${diagram.width}, tried ${diagram.tried} arrangements`);
-  console.log(`sliders   ${count('depth')} forward/back, ${count('side')} left/right`);
+  console.log(`switches  ${count('depth')} forward/back sliders, ${count('rod')} rods with flaps, ${count('side')} left/right sliders`);
   console.log(`size      ${Math.ceil(plan.width)} x ${Math.ceil(plan.height)} x ${Math.ceil(depthOf(plan.dim))} mm, ${Math.round(machine.parts.reduce((sum, p) => sum + p.volume, 0) / 1000)} cm3 of plastic if solid`);
   if (Number(values.drops) > 0) {
     let r;

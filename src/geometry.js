@@ -5,7 +5,7 @@
 // which the marble rolls on, is z = 0.
 import { textPixels } from './font.js';
 import { FRONT, BACK } from './diagram.js';
-import { sliderOffset, knobStart, valueIn, KNOB } from './machine.js';
+import { pose, knobStart, valueIn, KNOB } from './machine.js';
 
 /** Runs `build` and frees every temporary shape the geometry kernel made. */
 function scoped(build) {
@@ -38,11 +38,13 @@ const ccw = (poly) => {
 };
 
 const ENGRAVE = 0.8, RIB = 1.8;
+/** Half the width of the square knob on a rod. */
+const HALF = 5.5;
 
 /**
  * Build every part, in place, sliders in the position they are drawn in. Set
- * `check` to also test that each is one clean solid and that no slider touches
- * anything in either of its positions.
+ * `check` to also test that each is one clean solid and that no slider or
+ * rod touches anything in either of its positions, or on the way.
  */
 export function buildParts(kernel, plan, variables, { check = false } = {}) {
   const { CrossSection, Manifold } = kernel;
@@ -62,14 +64,41 @@ export function buildParts(kernel, plan, variables, { check = false } = {}) {
     ]);
     paths[FRONT].push([[plan.start - h - 6, -1], [plan.start + h + 6, -1], [plan.start + h, dim.funnel], [plan.start - h, dim.funnel]], rect(plan.start - h, 0, plan.start + h, dim.funnel + 0.5));
 
+    // A solid with the same side view, as [y, z] corners, all the way along x.
+    const prism = (x0, x1, profile) => keep(Manifold.hull(profile.flatMap(([y, z]) => [[x0, H - y, z], [x1, H - y, z]])));
+    const turned = (part, s, angle) => (angle ? keep(keep(keep(part.translate([0, s.axis - H, mid / 2])).rotate([(angle * 180) / Math.PI, 0, 0])).translate([0, H - s.axis, -mid / 2])) : part);
+    // At a rod: passages for flaps, fixed chutes, and what must not be hollowed out.
+    const flapWays = [], doorways = [], grooves = [], chuteSpaces = [], reserved = [];
+
     const deepSlots = [], sideSlots = [], sideNecks = [], bars = [];
     const bridge = T - 2.5; // the frame passes in front of the depth sliders here
     plan.sliders.forEach((s, k) => {
       const [y0, y1] = s.slot, middle = (s.top + s.bottom) / 2, travel = s.kind === 'depth' ? [-s.pitch, 0] : [-dim.shift, dim.shift];
-      const from = s.from + travel[0] - fit, to = s.to + travel[1] + fit, knob = knobStart(s, plan), text = knobText(plan, k, variables);
-      const letters = text.rects.length ? [solid(text.rects.map((r) => rect(...r)), text.z - 1, text.z)] : [];
+      const from = s.from + travel[0] - fit, to = s.to + travel[1] + fit, knob = knobStart(s, plan);
+      const letters = knobText(plan, k, variables).filter((t) => t.rects.length).map((t) => turned(solid(t.rects.map((r) => rect(...r)), t.z - 1, t.z), s, t.angle));
       let body;
-      if (s.kind === 'depth') {
+      if (s.kind === 'rod') {
+        const { r, tip, arm, lead } = dim.flap, reach = r + fit;
+        // A flap leans back, or forward if turned, and tapers away from the rod.
+        const lean = s.turn ? 1 : -1, end = [-1, 1].map((side) => [s.axis - (arm + side * tip) * Math.SQRT1_2, -mid / 2 + lean * (arm - side * tip) * Math.SQRT1_2]);
+        const round = Array.from({ length: 24 }, (_, i) => [s.axis + r * Math.cos((i / 12) * Math.PI), -mid / 2 + r * Math.sin((i / 12) * Math.PI)]);
+        body = [prism(s.from, knob + 1, round), ...s.flaps.map(({ x }) => prism(x - h + 0.4, x + h - 0.4, [...round, ...end])),
+          prism(knob, knob + KNOB, [[s.axis - HALF, -mid / 2 - HALF], [s.axis + HALF, -mid / 2 - HALF], [s.axis + HALF, -mid / 2 + HALF], [s.axis - HALF, -mid / 2 + HALF]])];
+        grooves.push(rect(s.from - fit, s.axis - reach, W + 1, s.axis + reach));
+        for (const { x } of s.flaps) {
+          flapWays.push(rect(x - h, y0, x + h, y1));
+          doorways.push(rect(x - h, y0, x + h, s.axis + reach));
+        }
+        for (const { x, layer } of s.chutes) {
+          const top = y0 + lead, end = y1 + 0.3, thick = RIB * Math.SQRT2;
+          reserved.push(rect(x - h, y0, x + h, y1));
+          // The marble's way through, in two convex pieces, and the hollow under the slope.
+          chuteSpaces.push(...(layer === FRONT
+            ? [[[y0 - 0.1, T + 1], [y0 - 0.1, -B], [top, -B], [top + B, 0], [top + B, T + 1]], [[top + B - 0.1, 0], [end, 0], [end, T + 1], [top + B - 0.1, T + 1]], [[top + thick, -B], [y1 - RIB, -B], [y1 - RIB, Math.min(-mid, y1 - RIB - top - thick - B)]]]
+            : [[[y0 - 0.1, -B], [y0 - 0.1, T + 1], [top - 1, T + 1], [top + B, -mid], [top + B, -B]], [[top + B - 0.1, -mid], [end, -mid], [end, -B], [top + B - 0.1, -B]], [[top + thick - 1, T + 1], [y1 - RIB, T + 1], [y1 - RIB, Math.max(0, T - (y1 - RIB - top - thick))]]]
+          ).map((profile) => prism(x - h, x + h, profile)));
+        }
+      } else if (s.kind === 'depth') {
         const low = -B + 0.3, high = bridge - 0.3, bottom = s.bottom - s.top - RIB;
         deepSlots.push(rect(-1, y0, W + 1, y1));
         // Side view of the space in a chute, as [y, z] corners below the bar's top.
@@ -102,7 +131,7 @@ export function buildParts(kernel, plan, variables, { check = false } = {}) {
           solid([rect(knob, middle - 7, knob + KNOB, middle + 7)], low, 8),
           ...s.wedges.map((w) => solid([wedgeAt(w.x)], w.layer === FRONT ? high - 0.1 : -B + 0.6, w.layer === FRONT ? T - 0.6 : low + 0.1))];
       }
-      bars.push({ name: `slider-${String(k + 1).padStart(2, '0')}-${variables[s.variable].label}`, kind: s.kind, slider: k, shape: union([...body, ...letters]) });
+      bars.push({ name: `${s.kind === 'rod' ? 'rod' : 'slider'}-${String(k + 1).padStart(2, '0')}-${variables[s.variable].label}`, kind: s.kind, slider: k, shape: union([...body, ...letters]) });
     });
 
     const holeYs = [5, ...plan.strips, H - 5];
@@ -114,14 +143,15 @@ export function buildParts(kernel, plan, variables, { check = false } = {}) {
     };
     const label = plan.bins.flatMap((_, i) => { const t = binText(plan, i); return t.rects.length ? [solid(t.rects.map((r) => rect(...r)), t.z, T + 1)] : []; });
     const front = cut(solid([rect(0, 0, W, H)], -mid, T), [
-      solid(paths[FRONT], 0, T + 1), raise(hollow([...paths[FRONT], ...deepSlots]), 0, T + 1),
+      solid([...paths[FRONT], ...flapWays], 0, T + 1), raise(hollow([...paths[FRONT], ...deepSlots, ...flapWays, ...reserved]), 0, T + 1), ...chuteSpaces,
+      ...(grooves.length ? [solid([...grooves, ...doorways], -mid - 1, 0.01)] : []),
       solid(plan.bins.map(({ x }) => rect(x - h, plan.binTop, x + h, plan.binTop + dim.bin)), -mid - 1, 1),
-      solid(holes(H), -mid - 1, T + 1), solid(deepSlots, -mid - 1, bridge), solid(plan.sliders.filter((s) => s.kind === 'depth').map((s) => rect(dim.rail - 1, s.slot[0], W - dim.rail + 1, s.slot[1])), 0, T + 1),
+      solid(holes(H), -mid - 1, T + 1), ...(deepSlots.length ? [solid(deepSlots, -mid - 1, bridge), solid(plan.sliders.filter((s) => s.kind === 'depth').map((s) => rect(dim.rail - 1, s.slot[0], W - dim.rail + 1, s.slot[1])), 0, T + 1)] : []),
       ...(sideSlots.length ? [solid([...sideSlots, ...sideNecks], -mid - 1, 0)] : []), ...label,
     ]);
     const rear = cut(solid([rect(0, 0, W, H)], -B - dim.floor, -mid), [
-      solid(paths[BACK], -B, -mid + 1), raise(hollow([...paths[BACK], ...deepSlots]), -B, -mid + 1),
-      solid(holes(H), -B - dim.floor - 1, -mid + 1), solid(deepSlots, -B, -mid + 1),
+      solid([...paths[BACK], ...flapWays], -B, -mid + 1), raise(hollow([...paths[BACK], ...deepSlots, ...flapWays, ...reserved]), -B, -mid + 1), ...chuteSpaces,
+      solid(holes(H), -B - dim.floor - 1, -mid + 1), ...(deepSlots.length ? [solid(deepSlots, -B, -mid + 1)] : []),
     ]);
     const window = cut(solid([rect(0, 0, W, plan.binTop + 2)], T, T + dim.window), [solid(holes(plan.binTop - 2), T - 1, T + dim.window + 1)]);
     const parts = [
@@ -130,7 +160,8 @@ export function buildParts(kernel, plan, variables, { check = false } = {}) {
       { name: 'window', kind: 'cover', shape: window }, ...bars,
     ];
 
-    const fixed = check ? union([front, rear]) : null;
+    const fixed = check ? union([front, rear, window]) : null;
+    const at = (shape, slider, way) => { const p = pose(slider, 1, dim), q = pose(slider, 0, dim); return keep(turned(shape, slider, way * p.angle).translate([q.x + way * (p.x - q.x), 0, 0])); };
     return parts.map(({ shape: s, ...part }) => {
       const mesh = s.getMesh(), box = s.boundingBox(), stride = mesh.numProp;
       const vertices = new Float32Array(mesh.numVert * 3);
@@ -143,10 +174,8 @@ export function buildParts(kernel, plan, variables, { check = false } = {}) {
         result.problems = [
           ...(s.status() === 'NoError' ? [] : [s.status()]),
           ...(pieces.length === 1 ? [] : [`${pieces.length} separate pieces`]),
-          ...(slider ? [0, 1].filter((bit) => {
-            const moved = keep(s.translate([sliderOffset(slider, bit, dim), 0, 0]));
-            return keep(moved.intersect(fixed)).volume() > 0.01;
-          }).map((bit) => `touches a board when set to ${bit}`) : []),
+          ...(slider ? (slider.kind === 'rod' ? [0, 0.2, 0.4, 0.5, 0.6, 0.8, 1] : [0, 1]).filter((way) => keep(at(s, slider, way).intersect(fixed)).volume() > 0.01).map((way) => `touches a board when set to ${way}`) : []),
+          ...(slider && bars[part.slider + 1] ? [[0, 0], [0, 1], [1, 0], [1, 1]].filter(([p, q]) => keep(at(s, slider, p).intersect(at(bars[part.slider + 1].shape, plan.sliders[part.slider + 1], q))).volume() > 0.01).map(() => 'touches the next slider') : []),
         ];
       }
       return result;
@@ -162,11 +191,17 @@ export function binText(plan, i) {
   return { rects: outline(textPixels(engravedLabel(bins[i].label), bins[i].x, plan.height - dim.label / 2, Math.min(...near, dim.track * 2) - 2, 1.1)), z: dim.deep - ENGRAVE };
 }
 
-/** The raised letters on a slider's knob: its bit, and its value when pushed in. */
+/**
+ * The raised letters on a knob, one entry per face. A slider's knob shows its
+ * bit, and its value when pushed in. A rod's has a face for each value, and the
+ * one in front is the current one; `angle` is how far that face is turned.
+ */
 export function knobText(plan, k, variables) {
-  const s = plan.sliders[k], x = knobStart(s, plan) + KNOB / 2, middle = (s.top + s.bottom) / 2;
+  const s = plan.sliders[k], x = knobStart(s, plan) + KNOB / 2, name = variables[s.variable].label;
   const row = (string, y, pixel) => outline(textPixels(string, x, y, KNOB - 3, pixel));
-  return { rects: [...row(variables[s.variable].label, middle - 3.2, 0.8), ...row(`<${valueIn(s)}`, middle + 3.5, 0.7)], z: 8.8 };
+  if (s.kind === 'rod') return [0, 1].map((bit) => ({ rects: [...row(name, s.axis - 2.6, 0.7), ...row(`=${bit}`, s.axis + 2.6, 0.7)], z: HALF - plan.dim.mid / 2 + ENGRAVE, angle: -pose(s, bit, plan.dim).angle }));
+  const middle = (s.top + s.bottom) / 2;
+  return [{ rects: [...row(name, middle - 3.2, 0.8), ...row(`<${valueIn(s)}`, middle + 3.5, 0.7)], z: 8.8, angle: 0 }];
 }
 
 /** Bins have little room: "c=1 s=0" is engraved as "10". */
