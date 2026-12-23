@@ -6,13 +6,17 @@
 import { textPixels } from './font.js';
 import { FRONT, BACK } from './diagram.js';
 import { pose, pulls, knobStart, valueIn, KNOB, KNOB_FRONT, HANDLE } from './machine.js';
-import { wheelOf, deckDepth } from './layout.js';
+import { deckDepth, leanOf } from './layout.js';
 
-/** Runs `build` and frees every temporary shape the geometry kernel made. */
+/**
+ * Runs `build` and frees every temporary shape the geometry kernel made. What is
+ * only needed to answer a question can be freed at once, by asking it with `ask`.
+ */
 function scoped(build) {
   const owned = [];
   const keep = (shape) => { owned.push(shape); return shape; };
-  try { return build(keep); } finally { for (const s of owned) s.delete(); }
+  const ask = (question) => { const from = owned.length; try { return question(); } finally { for (const s of owned.splice(from)) s.delete(); } };
+  try { return build(keep, ask); } finally { for (const s of owned) s.delete(); }
 }
 
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -53,7 +57,7 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
   const { CrossSection, Manifold } = kernel;
   const { dim, width: W, height: H } = plan, { track, deep: T, mid, back: B, fit, chute, wedge } = dim, h = track / 2;
 
-  return scoped((keep) => {
+  return scoped((keep, ask) => {
     const shape = (polygons) => keep(CrossSection.nonZero(polygons.map(ccw)));
     const raise = (flat, z0, z1) => keep(keep(keep(keep(flat.scale([1, -1])).translate([0, H])).extrude(z1 - z0)).translate([0, 0, z0]));
     const solid = (polygons, z0, z1) => raise(shape(polygons), z0, z1);
@@ -65,11 +69,9 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
       ...plan.tracks.filter((t) => t.layer === layer).flatMap((t) => trackPolygons(t.points, track)),
       ...(plan.trays ? plan.runs.filter((r) => r.layer === layer).map((r) => rect(r.x - h, r.y0, r.x + h, r.y1)) : plan.bins.map(({ x }) => rect(x - h, plan.binTop, x + h, plan.binTop + dim.bin))),
     ]);
-    // Every marble has its own way in, wider at the top, and perhaps a wheel beside it.
-    const { starts, wheels } = plan, wheel = wheelOf(dim), flare = Math.min(6, ...starts.slice(1).map((x, i) => (x - starts[i] - track - 2) / 2));
+    // Every marble has its own way in, wider at the top.
+    const { starts } = plan, flare = Math.min(6, ...starts.slice(1).map((x, i) => (x - starts[i] - track - 2) / 2));
     for (const x of starts) paths[FRONT].push([[x - h - flare, -1], [x + h + flare, -1], [x + h, dim.funnel], [x - h, dim.funnel]], rect(x - h, 0, x + h, plan.funnel + 0.5));
-    for (const w of wheels) paths[FRONT].push(circle(w.x, w.y, wheel.room, 64), rect(Math.min(w.x, w.x - w.side * wheel.axle), w.y - 1, Math.max(w.x, w.x - w.side * wheel.axle), w.y + 1), bay(w, wheel));
-    const pins = wheels.map((w) => solid([circle(w.x, w.y, wheel.pin, 32)], -0.5, T - 0.5));
 
     // A solid with the same side view, as [y, z] corners, all the way along x.
     const prism = (x0, x1, profile) => keep(Manifold.hull(profile.flatMap(([y, z]) => [[x0, H - y, z], [x1, H - y, z]])));
@@ -114,6 +116,34 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
       return [cut(solid([rect(s.from, s.top, s.to + 1, s.bottom)], low, high), [...chutes, ...hollows]), solid(stops, low, high),
         solid([rect(knob - 1, middle - 7, knob + KNOB, middle + 7)], s.z + 0.3, s.z + KNOB_FRONT)];
     };
+    // Chutes that are part of the boards, for places where nothing has to be decided.
+    const fixedChutes = (list, y0, y1) => { for (const { x, layer } of list) {
+      const top = y0 + dim.flap.lead, end = y1 + 0.3, thick = RIB * Math.SQRT2;
+      reserved.push(rect(x - h, y0, x + h, y1));
+      // The marble's way through, in two convex pieces, and the hollow under the slope.
+      chuteSpaces.push(...(layer === FRONT
+        ? [[[y0 - 0.1, T + 1], [y0 - 0.1, -B], [top, -B], [top + B, 0], [top + B, T + 1]], [[top + B - 0.1, 0], [end, 0], [end, T + 1], [top + B - 0.1, T + 1]], [[top + thick, -B], [y1 - RIB, -B], [y1 - RIB, Math.min(-mid, y1 - RIB - top - thick - B)]]]
+        : [[[y0 - 0.1, -B], [y0 - 0.1, T + 1], [top - 1, T + 1], [top + B, -mid], [top + B, -B]], [[top + B - 0.1, -mid], [end, -mid], [end, -B], [top + B - 0.1, -B]], [[top + thick - 1, T + 1], [y1 - RIB, T + 1], [y1 - RIB, Math.max(0, T - (y1 - RIB - top - thick))]]]
+      ).map((profile) => prism(x - h, x + h, profile)));
+    } };
+    for (const { slot: [y0, y1], list } of plan.chutes) fixedChutes(list, y0, y1);
+    // Rods that remember. They are drawn in the position for 0, with the front paddles out.
+    const writers = plan.writers.map((w, i) => {
+      const { r, arm, tip, swing, wide, half, near, far, turn } = dim.writer, up = turn - Math.PI / 2, z = -mid / 2, end = W + 1 + w.long, lean = leanOf(0, dim, w);
+      const round = Array.from({ length: 24 }, (_, n) => [w.axis + r * Math.cos((n / 12) * Math.PI), z + r * Math.sin((n / 12) * Math.PI)]);
+      const ends = [[-tip, tip].map((t) => [w.axis - arm * Math.sin(up) + t * Math.cos(up), z + arm * Math.cos(up) + t * Math.sin(up)]), [[w.axis + arm, z - tip], [w.axis + arm, z + tip]]];
+      grooves.push(rect(w.from - fit, w.axis - r - fit, W + 1, w.axis + r + fit));
+      for (const { x } of w.paddles) doorways.push(rect(x - wide - 0.5, w.axis - r - fit - (up > 0 ? (mid / 2) * Math.tan(up) + 0.6 : 0), x + wide + 0.5, w.axis + swing + 0.4));
+      const block = turned(prism(W + 1, end, [[w.axis - near, z - half], [w.axis - near, z + half], [w.axis - far, z + half], [w.axis - far, z - half]]), w, lean);
+      const neck = turned(prism(W + 1, end, [[w.axis, z - r], [w.axis, z + r], [w.axis - near - 1, z + r], [w.axis - near - 1, z - r]]), w, lean);
+      const letters = writerText(plan, i).filter((t) => t.rects.length).map((t) => turned(solid(t.rects.map((q) => rect(...q)), t.z - 1, t.z), w, t.angle));
+      return { name: `memory-${String(i + 1).padStart(2, '0')}`, kind: 'writer', writer: i, shape: union([prism(w.from, end, round), ...w.paddles.flatMap(({ x, layers }) => layers.map((l) => prism(x - wide, x + wide, [...round, ...ends[l]]))), block, neck, ...letters]) };
+    });
+    // Pegs on the side of the boards that the blocks lean against.
+    const pegs = (bit) => plan.writers.map((w) => {
+      const { half } = dim.writer, side = bit ? 1 : -1, z = -mid / 2 + side * (half + 1.6), at = (dim.writer.near + dim.writer.far) / 2;
+      return turned(prism(W - 3, W + 3.5, [[w.axis - at - 1.5, z - 1.5], [w.axis - at - 1.5, z + 1.5], [w.axis - at + 1.5, z + 1.5], [w.axis - at + 1.5, z - 1.5]]), w, leanOf(bit, dim, w));
+    });
     plan.sliders.forEach((s, k) => {
       const [y0, y1] = s.slot, middle = (s.top + s.bottom) / 2, travel = pulls(s) ? [-s.pitch, 0] : [-dim.shift, dim.shift];
       const from = s.from + travel[0] - fit, to = s.to + travel[1] + fit, knob = knobStart(s, plan);
@@ -121,7 +151,7 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
       const grip = plan.stacked ? PEG : 7, letters = plan.stacked ? [] : knobText(plan, k, variables).filter((t) => t.rects.length).map((t) => turned(solid(t.rects.map((r) => rect(...r)), t.z - 1, t.z), s, t.angle));
       let body;
       if (s.kind === 'rod') {
-        const { r, tip, arm, lead } = dim.flap, reach = r + fit;
+        const { r, tip, arm } = dim.flap, reach = r + fit;
         // A flap leans back, or forward if turned, and tapers away from the rod.
         const lean = s.turn ? 1 : -1, end = [-1, 1].map((side) => [s.axis - (arm + side * tip) * Math.SQRT1_2, -mid / 2 + lean * (arm - side * tip) * Math.SQRT1_2]);
         const round = Array.from({ length: 24 }, (_, i) => [s.axis + r * Math.cos((i / 12) * Math.PI), -mid / 2 + r * Math.sin((i / 12) * Math.PI)]);
@@ -132,15 +162,7 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
           flapWays.push(rect(x - h, y0, x + h, y1));
           doorways.push(rect(x - h, y0, x + h, s.axis + reach));
         }
-        for (const { x, layer } of s.chutes) {
-          const top = y0 + lead, end = y1 + 0.3, thick = RIB * Math.SQRT2;
-          reserved.push(rect(x - h, y0, x + h, y1));
-          // The marble's way through, in two convex pieces, and the hollow under the slope.
-          chuteSpaces.push(...(layer === FRONT
-            ? [[[y0 - 0.1, T + 1], [y0 - 0.1, -B], [top, -B], [top + B, 0], [top + B, T + 1]], [[top + B - 0.1, 0], [end, 0], [end, T + 1], [top + B - 0.1, T + 1]], [[top + thick, -B], [y1 - RIB, -B], [y1 - RIB, Math.min(-mid, y1 - RIB - top - thick - B)]]]
-            : [[[y0 - 0.1, -B], [y0 - 0.1, T + 1], [top - 1, T + 1], [top + B, -mid], [top + B, -B]], [[top + B - 0.1, -mid], [end, -mid], [end, -B], [top + B - 0.1, -B]], [[top + thick - 1, T + 1], [y1 - RIB, T + 1], [y1 - RIB, Math.max(0, T - (y1 - RIB - top - thick))]]]
-          ).map((profile) => prism(x - h, x + h, profile)));
-        }
+        fixedChutes(s.chutes, y0, y1);
       } else if (s.kind === 'fan') {
         body = fanSlider(s, knob, middle);
       } else if (s.kind === 'depth') {
@@ -190,7 +212,7 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
     const inUpper = (i, layer) => label[i] && (plan.trays ? !fans.length && plan.bins[i].layer === layer : layer === FRONT);
     // Where the front and back boards end, if there are layers of answers.
     const { trays } = plan, fans = plan.sliders.filter((s) => s.kind === 'fan'), endOf = (layer) => (!trays ? H : fans.length ? plan.fanTop : trays[layer - plan.low].end);
-    const front = union([...pins, cut(solid([rect(0, 0, W, endOf(FRONT))], -mid, T), [
+    const front = union([...pegs(1), cut(solid([rect(0, 0, W, endOf(FRONT))], -mid, T), [
       solid([...paths[FRONT], ...flapWays], 0, T + 1), raise(hollow([...paths[FRONT], ...deepSlots, ...flapWays, ...reserved], endOf(FRONT)), 0, T + 1), ...chuteSpaces,
       ...(grooves.length ? [solid([...grooves, ...doorways], -mid - 1, 0.01)] : []),
       ...(trays ? [] : [solid(plan.bins.map(({ x }) => rect(x - h, plan.binTop, x + h, plan.binTop + dim.bin)), -mid - 1, 1)]),
@@ -208,10 +230,13 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
       const edges = [top, ...slots.flat(), bottom], spans = [];
       for (let i = 0; i < edges.length; i += 2) if (edges[i + 1] - edges[i] > 14) spans.push([edges[i] + (i ? 1.5 : 0), edges[i + 1] - (i + 2 < edges.length ? 1.5 : 0)]);
       const opening = ([a, b], gap = 0) => rect(dim.rail + gap, a + gap, W - dim.rail - gap, b - gap);
-      const whole = (shape) => { const pieces = shape.decompose(); pieces.forEach(keep); return pieces.length === 1; };
       const open = (list) => cut(board, list.length ? [solid(list.map((s) => opening(s)), z - dim.floor - 1, z)] : []);
-      let used = spans, result = open(used);
-      if (!whole(result)) { used = spans.filter((s) => whole(open([s]))); result = open(used); if (!whole(result)) { used = []; result = board; } }
+      const whole = (list) => ask(() => { const pieces = open(list).decompose(); pieces.forEach(keep); return pieces.length === 1; });
+      // The windows that leave the board in one piece. Trying them in groups is much quicker than one by one.
+      const good = (list) => (whole(list) ? list : list.length === 1 ? [] : [list.slice(0, list.length >> 1), list.slice(list.length >> 1)].flatMap(good));
+      let used = spans.length ? good(spans) : [];
+      if (used.length < spans.length && !whole(used)) used = [];
+      const result = used.length ? open(used) : board;
       if (used.length) plates.push({ name, kind: 'cover', back: true, layer, tray: layer > BACK, shape: cut(union([
         solid([rect(0, top ? top - 1 : 0, W, bottom + 6)], z - 2 * dim.floor, z - dim.floor), solid(used.map((s) => opening(s, 0.15)), z - dim.floor - 0.1, z),
       ]), [solid(holes(H).filter((_, i) => { const y = holeYs[i >> 1]; return y > top - 1 && y < bottom + 6; }), z - 2 * dim.floor - 1, z + 1)]) });
@@ -222,6 +247,7 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
       solid([...paths[BACK], ...flapWays], -B, -mid + 1), raise(hollow([...paths[BACK], ...deepSlots, ...flapWays, ...reserved], endOf(BACK)), -B, -mid + 1), ...chuteSpaces,
       solid(holes(H), -B - dim.floor - 1, -mid + 1), ...(deepSlots.length ? [solid(deepSlots, -B, -mid + 1)] : []), ...label.filter((_, i) => inUpper(i, BACK)),
     ]);
+    if (plan.writers.length) rear = union([rear, ...pegs(0)]);
     if (clear) rear = seeThrough(rear, -B, [0, fans.length ? trays.find((t) => t.from).from - 6 : endOf(BACK) - dim.label], depthSlots, 'plate-back', BACK);
     const glass = fans.length ? trays.find((t) => t.from).from : plan.binTop + 2;
     const window = cut(solid([rect(0, 0, W, glass)], T, T + dim.window), [solid(holes(glass - 4), T - 1, T + dim.window + 1)]);
@@ -256,10 +282,7 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
       { name: 'board-back', kind: 'board', layer: BACK, shape: rear },
       // The decks behind the front one are closed off by the board in front of them.
       ...(plan.deck ? [] : [{ name: 'window', kind: 'cover', shape: window }]), ...plates, ...lower,
-      ...wheels.map((w, i) => ({
-        name: `wheel-${i + 1}`, kind: 'wheel', wheel: i,
-        shape: keep(solid([circle(w.x, w.y, wheel.hub, 40), ...Array.from({ length: wheel.paddles }, (_, p) => paddle(w, wheel, (p / wheel.paddles) * 2 * Math.PI)).flat()], 0.5, T - 0.9).subtract(solid([circle(w.x, w.y, wheel.pin + 0.35, 32)], -1, T + 1))),
-      })), ...bars,
+      ...writers, ...bars,
     ];
 
     const fixed = check ? union([front, rear, ...(plan.deck ? [] : [window]), ...plates.map((p) => p.shape), ...lower.map((p) => p.shape)]) : null;
@@ -267,14 +290,17 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
     return parts.map(({ shape: s, ...part }) => {
       const result = toMesh(s, part);
       if (check) {
+        const writer = part.kind === 'writer' ? plan.writers[part.writer] : null;
         const pieces = s.decompose();
         pieces.forEach(keep);
         const slider = plan.sliders[part.slider];
         let touching = false;
-        if (part.kind === 'wheel' && keep(s.intersect(fixed)).volume() > 0.01) touching = true;
         result.problems = [
           ...(s.status() === 'NoError' ? [] : [s.status()]),
           ...(pieces.length === 1 ? [] : [`${pieces.length} separate pieces`]), ...(touching ? ['touches a board'] : []),
+          ...(writer ? [0, 0.1, 0.25, 0.5, 0.75, 0.9, 1].filter((way) => keep(turned(s, writer, way * dim.writer.turn).intersect(fixed)).volume() > 0.01).map((way) => `touches a board when turned to ${way}`) : []),
+          // Sliders and blocks stick out on the same side.
+          ...(writer ? bars.filter((b) => { const { slot } = plan.sliders[b.slider]; return slot[1] > writer.slot[0] - 60 && slot[0] < writer.slot[1] + 60; }).filter((b) => [0, 1].some((bit) => [0, 0.25, 0.5, 0.75, 1].some((way) => keep(turned(s, writer, way * dim.writer.turn).intersect(at(b.shape, plan.sliders[b.slider], bit))).volume() > 0.01))).map((b) => `touches ${b.name}`) : []),
           ...(slider ? (slider.kind === 'rod' ? [0, 0.2, 0.4, 0.5, 0.6, 0.8, 1] : [0, 1]).filter((way) => keep(at(s, slider, way).intersect(fixed)).volume() > 0.01).map((way) => `touches a board when set to ${way}`) : []),
           ...(slider && bars[part.slider + 1] ? [[0, 0], [0, 1], [1, 0], [1, 1]].filter(([p, q]) => keep(at(s, slider, p).intersect(at(bars[part.slider + 1].shape, plan.sliders[part.slider + 1], q))).volume() > 0.01).map(() => 'touches the next slider') : []),
         ];
@@ -282,18 +308,6 @@ export function buildParts(kernel, plan, variables, { check = false, clear = fal
       return result;
     });
   });
-}
-
-/** The bay in the far wall of the track beside a wheel. */
-function bay({ x, y, side }, { bay: far, half }) {
-  const most = Math.asin(half / far), n = 24;
-  return Array.from({ length: n + 1 }, (_, i) => { const a = most * ((2 * i) / n - 1); return [x - side * far * Math.cos(a), y + far * Math.sin(a)]; }).concat([[x - side * (Math.sqrt(far ** 2 - half ** 2) - 1), y + half], [x - side * (Math.sqrt(far ** 2 - half ** 2) - 1), y - half]]);
-}
-
-/** One paddle of a wheel, with a round tip. */
-function paddle({ x, y }, { r, thick }, angle) {
-  const c = Math.cos(angle), s = Math.sin(angle), t = thick / 2, end = r - t;
-  return [[[x - s * t, y + c * t], [x + s * t, y - c * t], [x + c * end + s * t, y + s * end - c * t], [x + c * end - s * t, y + s * end + c * t]], circle(x + c * end, y + s * end, t, 16)];
 }
 
 /**
@@ -372,6 +386,19 @@ export function knobText(plan, k, variables) {
   if (s.kind === 'rod') return [0, 1].map((bit) => ({ rects: [...row(name, s.axis - 2.6, 0.7), ...row(`=${bit}`, s.axis + 2.6, 0.7)], z: HALF - plan.dim.mid / 2 + ENGRAVE, angle: -pose(s, bit, plan.dim).angle }));
   const middle = (s.top + s.bottom) / 2;
   return [{ rects: [...row(name, middle - 3.2, 0.8), ...row(`<${valueIn(s)}`, middle + 3.5, 0.7)], z: KNOB_FRONT + (plan.stacked ? HANDLE : 0) + ENGRAVE + (s.z ?? 0), angle: 0 }];
+}
+
+// More paddles need a heavier block, but one marble still has to tip it.
+
+/** The letters on the block of a rod that remembers: 0 on one face, and on the other what a 1 is worth. */
+export function writerText(plan, i) {
+  const w = plan.writers[i], { half, near, far } = plan.dim.writer, scale = half / 7, long = w.long, x = plan.width + 2.5 + long / 2, z = ENGRAVE - plan.dim.mid / 2;
+  const row = (string, y, pixel) => outline(textPixels(string ?? '', x, y, long - 5, pixel * scale));
+  const middle = w.axis - (near + far) / 2;
+  return [
+    { rects: [...row(w.name, middle - 2.7 * scale, 0.6), ...row(w.inverse ? w.worth : '0', middle + 3 * scale, 0.7)], z: half + z, angle: leanOf(0, plan.dim, w) },
+    { rects: [...row(w.name, w.axis - 3 * scale, 0.6), ...row(w.inverse ? '0' : w.worth, w.axis + 3 * scale, 0.7)], z: far + z, angle: leanOf(1, plan.dim, w) - Math.PI },
+  ];
 }
 
 /** Bins have little room: "c=1 s=0" is engraved as "10". */

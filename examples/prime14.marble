@@ -1,0 +1,10 @@
+# If n is not prime, one of these primes divides it. The numbers are shared out
+# between 32 marbles: each one only knows the primes in its own stretch of 512.
+machine prime14
+input n: 14
+var prime = n >= 2
+for d in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53,
+          59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127] {
+  if n > d and n % d == 0 { prime = 0 }
+}
+output if prime then "PRIME" else "NOT PRIME"

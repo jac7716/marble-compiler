@@ -67,6 +67,16 @@ export class Diagrams {
     return go(a, b);
   }
 
+  /** Every value changed by `fn`, which `name` must identify. */
+  map(id, name, fn) {
+    const cache = this.cache(`map ${name}`);
+    const go = (x) => {
+      if (!cache.has(x)) cache.set(x, this.isConstant(x) ? this.constant(fn(this.value[x])) : this.node(this.level[x], go(this.low[x]), go(this.high[x])));
+      return cache.get(x);
+    };
+    return go(id);
+  }
+
   /** Where `cond` is true take `yes`, elsewhere take `no`. */
   choose(cond, yes, no) {
     if (yes === no && !this.hasPoison(cond)) return yes;
@@ -750,6 +760,12 @@ export function analyze(program) {
   }
   if (wrong) throw new CompileError(`${wrong.mistake.poison} when ${describePath(program, variables, best.order, wrong.path)}`);
   return { variables, ...best };
+}
+
+/** The program once more, with the bits tested in this order and long numbers as binary digits. Null if that is too much. */
+export function analyzeIn(program, order, limit = 400_000) {
+  const variables = bitVariables(program), result = execute(program, variables, order, limit, true);
+  return result.dd ? { variables, ...result } : null;
 }
 
 /**

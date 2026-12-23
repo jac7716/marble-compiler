@@ -115,21 +115,24 @@ function groups(dd, { digits }, size) {
 /**
  * The ways to share the answers out between marbles. Exactly one of them lands
  * in a bin with an answer. A share is either a run of neighbouring answers, or
- * everything that goes with one setting of one, two or three input bits.
+ * everything that goes with one setting of one, two or three input bits. With `few`
+ * it is for programs with few answers, such as yes and no, but far too much to work out:
+ * each marble then only knows about the 256 or 512 inputs that start with its bits.
  */
-export function shares(analysis) {
+export function shares(analysis, few = false) {
   const { dd, root, variables, order } = analysis, found = [];
   if (root === null) return found;
   const leaves = [...dd.nodes(root)].filter((x) => dd.isConstant(x)).map((x) => dd.value[x]);
-  if (leaves.length < FEW) return found;
+  if (leaves.length < FEW !== few) return found;
   const sorted = leaves.every((v) => Number.isFinite(Number(v))) ? leaves.sort((a, b) => a - b) : leaves, place = new Map(sorted.map((v, i) => [v, i]));
   const add = (key, count, build) => found.push({ kind: 'share', key: `share ${key}`, marbles: Array.from({ length: count }, () => ({ part: 0, slot: 0, title: null, blank: true })), build });
-  for (const count of [2, 3, 4, 6, 8, 12, 16]) {
+  for (const count of few ? [] : [2, 3, 4, 6, 8, 12, 16]) {
     if (leaves.length < 3 * count) break;
     add(`answers ${count}`, count, () => dd.copy(Array(count).fill(root), Array.from({ length: count }, (_, i) => (v) => tag(i, Math.floor((place.get(v) * count) / leaves.length) === i ? v : BLANK))));
   }
   const top = [...variables.keys()].sort((a, b) => variables[b].bit - variables[a].bit || a - b);
-  for (const [name, list] of [['first', order], ['top', top], ['low', [...top].reverse()]]) for (const bits of [1, 2, 3]) {
+  const lists = [['first', order], ['top', top], ['low', [...top].reverse()]];
+  for (const [name, list] of few ? lists.slice(0, 1) : lists) for (const bits of few ? [variables.length - 9, variables.length - 8].filter((n) => n > 0) : [1, 2, 3]) {
     const chosen = list.slice(0, bits), count = 2 ** bits;
     if (chosen.length === bits && variables.length - bits >= 2) add(`${name} ${bits}`, count, () => {
       const blank = dd.constant(BLANK), roots = Array.from({ length: count }, (_, i) => chosen.reduce((f, v, k) => { const bit = dd.bit(order.indexOf(v)); return (i >> k) & 1 ? dd.choose(bit, f, blank) : dd.choose(bit, blank, f); }, root));

@@ -118,11 +118,11 @@ export function designAll(source, { build = 'auto', ...options } = {}) {
 }
 
 /** Everything about a program that is ready to look at, drop marbles in and print. */
-export function compileAll(kernel, source, { build = 'auto', designs, ...options } = {}) {
+export function compileAll(kernel, source, { build = 'auto', designs, parts, ...options } = {}) {
   designs ??= designAll(source, { build, ...options });
   const program = parse(source);
-  if (designs.build === 'one') { const machines = [compile(kernel, program, { ...options, diagram: designs.diagrams[0] })]; return { designs, program, chain: null, machines, warning: warning(machines) }; }
-  const chain = chainOf(program, { trusted: designs.trusted }), machines = chain.programs.map((p, i) => compile(kernel, p, { ...options, diagram: designs.diagrams[i] }));
+  if (designs.build === 'one') { const machines = [compile(kernel, program, { ...options, diagram: designs.diagrams[0], parts: parts?.[0] })]; return { designs, program, chain: null, machines, warning: warning(machines) }; }
+  const chain = chainOf(program, { trusted: designs.trusted }), machines = chain.programs.map((p, i) => compile(kernel, p, { ...options, diagram: designs.diagrams[i], parts: parts?.[i] }));
   return { designs, program, chain, machines, warning: warning(machines), follow: (values) => follow(chain, (m, bits) => machines[m].answer(bits), (m) => machines[m].variables, values) };
 }
 

@@ -1,0 +1,6 @@
+# Long multiplication by 27 marbles on seven decks. Every marble does a part
+# of the work, and you add up what they say.
+machine times9
+input a: 9
+input b: 9
+output a * b

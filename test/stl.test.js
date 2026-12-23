@@ -34,8 +34,8 @@ const toTrack = (x, y, points) => Math.min(...points.slice(1).map(([bx, by], i) 
 }));
 
 const DIGITS = EXAMPLES.find((e) => e.id === 'digits').source;
-const cases = ['adder', 'majority', 'lunch', 'multiply', 'nim', 'days', 'gcd', 'maze', 'life', 'times', 'square'].map((id, i) => [id, EXAMPLES.find((e) => e.id === id).source, { clear: i % 3 !== 2, wheels: i % 2 === 0 }]);
-cases.push(['stacked decks', DIGITS, { cube: true, wheels: true }], ['stacked decks with a solid back', DIGITS, { cube: true, clear: false }]);
+const cases = ['adder', 'majority', 'lunch', 'multiply', 'nim', 'days', 'gcd', 'maze', 'life', 'times', 'square'].map((id, i) => [id, EXAMPLES.find((e) => e.id === id).source, { clear: i % 3 !== 2 }]);
+cases.push(['stacked decks', DIGITS, { cube: true }], ['stacked decks with a solid back', DIGITS, { cube: true, clear: false }]);
 
 for (const [id, source, options] of cases) {
   test(`${id}: STL files are watertight, with open tracks, solid walls and solid floors`, () => {
@@ -54,7 +54,7 @@ for (const [id, source, options] of cases) {
       const prefix = plans.length > 1 ? `deck-${deck + 1}-` : '', board = readStl(stl(`${prefix}board-${layer ? 'back' : 'front'}`).data), plate = layer && stl(`${prefix}plate-back`) ? readStl(stl(`${prefix}plate-back`).data) : null;
       const floor = layer ? dim.floor : dim.mid, tracks = plan.tracks.filter((t) => t.layer === layer), h = dim.track / 2;
       const spaces = [...tracks.map((t) => t.points), ...(plan.runs?.filter((r) => r.layer === layer).map((r) => [[r.x, r.y0], [r.x, r.y1]]) ?? plan.bins.map((b) => [[b.x, plan.binTop - h], [b.x, plan.binTop + dim.bin]])), ...plan.starts.map((x) => [[x, 0], [x, plan.funnel]])];
-      const inSlot = (y) => plan.sliders.some((s) => y > s.slot[0] - 0.4 && y < s.slot[1] + 0.4), byWheel = (x, y) => plan.wheels.some((w) => Math.hypot(w.x - x, w.y - y) < 1.9 * dim.d);
+      const inSlot = (y) => plan.sliders.some((s) => y > s.slot[0] - 0.4 && y < s.slot[1] + 0.4);
       // The floor belongs to the board, or to a pad of the clear plate. There may be a hairline between them.
       const hasFloor = (x, y) => insideSolid(x, plan.height - y, floor / 2, board) || (plate && [0, 0.4].some((d) => insideSolid(x, plan.height - y - d, 1.5 * dim.floor, plate) || insideSolid(x, plan.height - y - d, floor / 2, board)));
       let walls = 0;
@@ -67,7 +67,7 @@ for (const [id, source, options] of cases) {
             if (!inSlot(y)) assert.ok(hasFloor(x, y), `layer ${layer} has no floor at ${x}, ${y}`);
             for (const side of [-1, 1]) {
               const wx = x + side * nx * (h + 0.8), wy = y + side * ny * (h + 0.8);
-              if (inSlot(wy) || (!layer && byWheel(wx, wy)) || spaces.some((p) => toTrack(wx, wy, p) < h + 0.4)) continue;
+              if (inSlot(wy) || spaces.some((p) => toTrack(wx, wy, p) < h + 0.4)) continue;
               walls++;
               assert.ok(insideSolid(wx, plan.height - wy, floor + dim.deep / 2, board), `layer ${layer} has no wall at ${wx}, ${wy}`);
             }

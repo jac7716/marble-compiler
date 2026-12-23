@@ -11,7 +11,7 @@ const random = rng(42);
 /** A program that looks its answer up in a random table. */
 const lookup = (n, kinds) => `input x: ${n}\nlet t = [${Array.from({ length: 2 ** n }, () => Math.floor(random() * kinds)).join(', ')}]\noutput t[x]`;
 // Machines with several marbles are tested in marbles.test.js.
-const one = EXAMPLES.filter((e) => e.group !== 'Several marbles' && !['secret', 'chain'].includes(e.id));
+const one = EXAMPLES.filter((e) => !['Several marbles', 'Showcase (very large)'].includes(e.group) && !['secret', 'chain'].includes(e.id));
 const programs = [...one.map((e) => e.source), ...Array.from({ length: 25 }, (_, i) => lookup(1 + (i % 5), 2 + (i % 3)))]
   .map((source) => { const analysis = analyze(parse(source)); return { source, analysis, diagram: design(source, {}, analysis) }; });
 
@@ -41,7 +41,7 @@ test('flaps on one rod all turn the same way, and some examples use them', () =>
 });
 
 test('answers go on more layers when there are many, and only then', () => {
-  const layers = (source) => { const { fan, width } = design(source); return [fan ? 2 << fan.stages.length : 1, width]; };
+  const layers = (source) => { const { fan, width } = design(source, { memory: false }); return [fan ? 2 << fan.stages.length : 1, width]; };
   assert.equal(layers('input a: 3\noutput if a > 4 then "YES" else "NO"')[0], 1);
   const [few, narrow] = layers('input a: 3\ninput b: 3\noutput a + b');
   assert.ok(few > 1 && narrow < 15, 'the 15 sums no longer need 15 columns');

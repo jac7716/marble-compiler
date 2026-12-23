@@ -1,0 +1,8 @@
+# Each marble counts the cards of one kind. Lay down that many zeros, ones,
+# twos and threes, and the cards are sorted. "Sort a list" uses one marble that
+# has to remember the whole list, and does not even fit with eight cards.
+machine counted
+input cards[8]: 2
+var count = [0] * 4
+for c in cards { count[c] += 1 }
+output zeros = count[0], ones = count[1], twos = count[2], threes = count[3]

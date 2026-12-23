@@ -1,4 +1,5 @@
-# 131,071 different answers. Each marble gives one digit.
+# 131,071 different answers, written on memory rods by one marble, or given
+# digit by digit by 17 marbles if rods are turned off.
 machine sum16
 input a: 16
 input b: 16

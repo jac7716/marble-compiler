@@ -14,7 +14,7 @@ export const REFERENCE = {
   gcd: ({ a, b }) => gcd(a, b),
   collatz: ({ n }) => { let s = 0; for (; n > 1; s++) n = n % 2 ? 3 * n + 1 : n / 2; return s; },
   prime: ({ n }) => ([2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61].includes(n) ? 'PRIME' : 'NO'),
-  tictactoe: ({ sq }) => (LINES.some((l) => l.every((i) => (sq >> i) % 2)) ? 'X WINS' : 'NO'),
+  tictactoe: ({ sq }) => { const won = (...of) => Number(LINES.slice(...of).some((l) => l.every((i) => (sq >> i) % 2))); return `row=${won(0, 3)} column=${won(3, 6)} diagonal=${won(6)}`; },
   nim: ({ a, b, c }) => {
     // Really play it out: a position wins if some move leaves a losing one.
     const wins = (...p) => p.some((n, i) => Array.from({ length: n }, (_, k) => p.map((q, j) => (j === i ? k : q))).some((next) => !wins(...next)));
@@ -89,6 +89,12 @@ export const REFERENCE = {
     return parseInt([...moves(a)].map((x, i) => (wins.includes(`${x},${moves(b)[i]}`) ? 1 : wins.includes(`${moves(b)[i]},${x}`) ? 2 : 0)).join(''), 3);
   },
   sum16: ({ a, b }) => a + b,
+  counted: ({ cards }) => ['zeros', 'ones', 'twos', 'threes'].map((name, k) => `${name}=${cards.filter((c) => c === k).length}`).join(' '),
+  sum100: ({ a, b }) => BigInt(a) + BigInt(b),
+  times9: ({ a, b }) => a * b,
+  barcode: ({ code }) => ((3 * code.filter((_, i) => i % 2).reduce((x, y) => x + y) + code.filter((_, i) => i % 2 === 0).reduce((x, y) => x + y)) % 10 ? 'TYPO' : 'OK'),
+  prime14: ({ n }) => { for (let d = 2; d * d <= n; d++) if (n % d === 0) return 'NOT PRIME'; return n > 1 ? 'PRIME' : 'NOT PRIME'; },
+  vowels: ({ line }) => line.replace(/[^AEIOU]/g, '').length,
   sounds: ({ word }) => new Map([['CAT', 'MEOW'], ['DOG', 'WOOF'], ['COW', 'MOO'], ['PIG', 'OINK']]).get(word) ?? '?',
   secret: ({ word, key }) => word.replace(/[A-Z]/g, (c) => { const at = c.charCodeAt(0) + key; return String.fromCharCode(at > 90 ? at - 26 : at); }) || '_',
   sorted: ({ cards }) => cards.toSorted().join(' '),

@@ -19,7 +19,7 @@ function result({ decks, split, marbles }, whole, bits, analysis) {
 }
 
 export const checkMarbles = (name, source, options = {}) => test(`${name}${options.cube ? ', as a cube' : ''}: the marbles add up to the right answer`, () => {
-  const analysis = analyze(parse(source)), diagram = design(source, options, analysis), n = analysis.variables.length;
+  const analysis = analyze(parse(source)), diagram = design(source, { memory: false, ...options }, analysis), n = analysis.variables.length;
   if (!diagram.marbles) { assert.ok(options.cube, 'one marble was enough'); return; }
   const step = Math.max(1, 2 * Math.floor(2 ** n / 6000) + 1);
   // A row number has room for 52 bits; with more, the inputs are random.

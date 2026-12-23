@@ -35,8 +35,8 @@ export const maxAnswers = (lanes = MAX_LANES) => (2 << MAX_FAN) * lanes;
 /** With this many answers, one shared row of bins is unlikely to win, so it is tried last. */
 const MANY = 24;
 
-/** Shortest sequence that contains both `a` and `b` as subsequences. */
-export function mergeOrders(a, b) {
+/** Shortest sequence that contains both `a` and `b` as subsequences. If it can go either way, the one with the lower `rank` goes first. */
+export function mergeOrders(a, b, rank = null) {
   const n = a.length, m = b.length, w = m + 1, best = new Int32Array((n + 1) * w);
   for (let i = n; i >= 0; i--) {
     for (let j = m; j >= 0; j--) {
@@ -50,7 +50,7 @@ export function mergeOrders(a, b) {
     if (i < n && j < m && a[i] === b[j]) { out.push(a[i]); i++; j++; continue; }
     const da = i < n ? best[(i + 1) * w + j] : Infinity, db = j < m ? best[i * w + j + 1] : Infinity;
     // On a tie, keep both sequences moving at the same pace.
-    if (da < db || (da === db && i * m <= j * n)) out.push(a[i++]); else out.push(b[j++]);
+    if (da < db || (da === db && (rank && i < n && j < m ? rank(a[i]) < rank(b[j]) : i * m <= j * n))) out.push(a[i++]); else out.push(b[j++]);
   }
   return out;
 }
@@ -84,16 +84,23 @@ const SPLIT = [[FRONT, BACK], [BACK, FRONT]], PLAIN = [[FRONT, FRONT], [BACK, BA
  * settled by chance, which gives different arrangements to choose from.
  * Returns null if it would be too wide.
  */
-export function arrange({ dd, roots, order: base, lanes: most = MAX_LANES }, order, sizes, { effort = 1, random = null, flaps = true, crowd = 20, fan = null, flips = null } = {}) {
+export function arrange({ dd, roots, order: base, lanes: most = MAX_LANES, states = null, list = null }, order, sizes, { effort = 1, random = null, flaps = true, crowd = 20, fan = null, flips = null, rank = null } = {}) {
   const stations = [];
   let row = [...roots], k = 0, lanes = null;
-  for (const [level, size] of sizes.entries()) {
+  for (let [level, size] of sizes.entries()) {
     // With answers on several layers, the last tracks are never joined again.
     const last = fan !== null && level === sizes.length - 1;
-    const a = order[k], b = size === 2 ? order[k + 1] : null;
+    let a = order[k], b = size === 2 ? order[k + 1] : null, write = null;
     k += size;
-    const cut = (f, v, bit) => dd.restrict(f, base.indexOf(v), bit);
-    const parts = row.map((f) => { const zero = cut(f, a, 0), one = cut(f, a, 1); return { zero, one, options: zero === one ? PLAIN : SPLIT }; });
+    // A machine with memory comes with its stations. They may read nothing and only write.
+    if (list) { ({ a, b, write } = list[level]); size = b === null ? 1 : 2; }
+    const cut = states ? (f, v, bit) => states.cut(f, v, bit) : (f, v, bit) => dd.restrict(f, base.indexOf(v), bit);
+    const parts = row.map((f) => {
+      const zero = a === null ? f : cut(f, a, 0), one = a === null ? f : cut(f, a, 1);
+      if (write === null) return { zero, one, options: zero === one ? PLAIN : SPLIT };
+      const cells = [zero, one].map((s) => (states.known(s, write) ? FRONT : BACK));
+      return { zero: states.forget(zero, write), one: states.forget(one, write), options: [cells, cells.map((c) => 1 - c)] };
+    });
     const exits = new Map();
     const leave = (f, flip) => {
       const key = f * 2 + flip;
@@ -118,18 +125,19 @@ export function arrange({ dd, roots, order: base, lanes: most = MAX_LANES }, ord
     // can sit close only if one of its chutes can serve both.
     const roomOf = (choice, rod) => {
       let room = 0;
-      for (let i = 1; i < row.length; i++) room += size === 2 || (!rod && parts[i - 1].options[choice[i - 1]][1] !== parts[i].options[choice[i]][0]) ? 2 : 1;
+      for (let i = 1; i < row.length; i++) room += size === 2 || (!rod && a !== null && parts[i - 1].options[choice[i - 1]][1] !== parts[i].options[choice[i]][0]) ? 2 : 1;
       return room;
     };
     const span = ([a, b]) => (last ? Math.max(a.length, b.length) + 0.1 * Math.min(a.length, b.length) : mergedLength(a, b));
     const cost = (choice, flip, rod) => span(orders(choice, flip)) * 100 + Math.max(0, roomOf(choice, rod) - 4) * crowd + (rod ? 15 : 0) + (random ? random() * 130 : 0);
     // On a rod, a node that splits has no choice: `turn` 1 sends every 0 to the back.
-    const ways = [{ rod: false }];
-    if (flaps && parts.some((p) => p.options === SPLIT)) ways.push({ rod: true, turn: 0 }, { rod: true, turn: 1 });
+    // Which layer writes a 1 can be chosen for every rod, but only for all marbles at once.
+    const ways = write === null ? [{ rod: false }] : [{ rod: false, turn: 0 }, { rod: false, turn: 1 }];
+    if (flaps && write === null && parts.some((p) => p.options === SPLIT)) ways.push({ rod: true, turn: 0 }, { rod: true, turn: 1 });
     let best = { cost: Infinity };
     for (const { rod, turn } of ways) for (const flip of size === 2 ? (flips?.[level] ?? null) !== null ? [flips[level]] : [0, 1] : [0]) {
-      const free = (i) => !rod || parts[i].options === PLAIN;
-      for (const start of effort ? [row.map((_, i) => i % 2), row.map(() => 0)] : [row.map((_, i) => i % 2)]) {
+      const free = (i) => write === null && (!rod || parts[i].options === PLAIN);
+      for (const start of rank ? [row.map(() => 0), row.map((_, i) => i % 2)] : effort ? [row.map((_, i) => i % 2), row.map(() => 0)] : [row.map((_, i) => i % 2)]) {
         const choice = start.map((c, i) => (free(i) ? c : turn));
         let now = cost(choice, flip, rod);
         for (let pass = 0, improved = true; improved && pass < (row.length > LONG_ROW ? 0 : effort ? 4 : 1); pass++) {
@@ -143,10 +151,10 @@ export function arrange({ dd, roots, order: base, lanes: most = MAX_LANES }, ord
             }
           }
         }
-        if (now < best.cost) best = { cost: now, choice: [...choice], flip, rod };
+        if (now < best.cost) best = { cost: now, choice: [...choice], flip, rod, turn };
       }
     }
-    const { choice, flip } = best, seqs = orders(choice, flip), next = last ? [] : mergeOrders(...seqs);
+    const { choice, flip } = best, seqs = orders(choice, flip), next = last ? [] : mergeOrders(...seqs, rank);
     if (Math.max(next.length, ...(last ? seqs.map((s) => s.length) : [])) > most) return null;
     // Where each layer's sequence sits inside the merged one.
     const places = seqs.map((s) => { if (last) return s.map((_, i) => i); let at = -1; return s.map((f) => { at = next.indexOf(f, at + 1); return at; }); });
@@ -163,12 +171,12 @@ export function arrange({ dd, roots, order: base, lanes: most = MAX_LANES }, ord
       return { fn: row[i], cells, exit };
     });
     if (flips && nodes.some((n) => n.exit.some((e) => e?.length === 2))) flips[level] = flip;
-    stations.push({ a, b, rod: best.rod, flip: Boolean(flip), room: roomOf(choice, best.rod), nodes });
+    stations.push({ a, b, ...(list && { write, inverse: best.turn === 1 }), rod: best.rod, flip: Boolean(flip), room: roomOf(choice, best.rod), nodes });
     row = next;
     if (last) lanes = seqs;
   }
   const rows = [...stations.map((s) => s.nodes.length), lanes ? Math.max(...lanes.map((l) => l.length)) : row.length];
-  return { order, sizes, stations, bins: row.map((f) => dd.value[f]), ...(lanes && fanOut({ dd, order: base }, lanes, order.slice(k), fan)), width: Math.max(...rows), nodes: rows.reduce((x, y) => x + y, 0) };
+  return { order, sizes, stations, bins: row.map((f) => (states ? states.value(f) : dd.value[f])), ...(lanes && fanOut({ dd, order: base }, lanes, order.slice(k), fan)), width: Math.max(...rows), nodes: rows.reduce((x, y) => x + y, 0) };
 }
 
 /**
@@ -319,7 +327,8 @@ export function spread(weights, count) {
  */
 export function plan(given, measure, { budget: share = 1, limit: ceiling = Infinity } = {}) {
   // Every try with hundreds of columns takes seconds, so there it has to be good enough.
-  const huge = given.lanes > MAX_LANES, some = (count) => Math.max(1, Math.round(count * share));
+  // For a fast machine, height counts far more than width.
+  const huge = given.lanes > MAX_LANES, narrow = given.fast ? 0.1 : 1, some = (count) => Math.max(1, Math.round(count * share));
   // Every bit order tried leaves shapes behind. When they outgrow their limit,
   // start again from a clean copy. An order that is too much on its own is out.
   const analysis = { ...given, ...given.dd.copy(given.roots) }, split = given.split ?? [given.roots.map((_, i) => i)], stacked = split.length > 1;
@@ -366,7 +375,7 @@ export function plan(given, measure, { budget: share = 1, limit: ceiling = Infin
     if (!d) return Infinity;
     const rows = [...d.stations.map((s) => (flaps ? s.room + (s.b === null ? 1 : 2) : (s.b === null ? 1.15 : 2.1) * s.nodes.length)), d.bins.length];
     const height = d.stations.reduce((sum, s, k) => sum + (s.b === null ? 45 : 68) + (s.rod ? 4 : 0) + 3 * rows[k + 1], 45);
-    return (Math.max(...rows) + 0.8) * height;
+    return (Math.max(...rows) + 0.8) ** narrow * height;
   };
   const pairings = (first) => { const s = first ? [1] : []; let left = n - s.length; for (; left >= 2; left -= 2) s.push(2); if (left) s.push(1); return s; };
   const singles = n > 1 ? [2, ...Array(n - 2).fill(1)] : [1];
@@ -434,7 +443,7 @@ export function plan(given, measure, { budget: share = 1, limit: ceiling = Infin
       tried++;
       const d = arrangeSafely(order, sizes, { effort: 0, flaps: false, fan });
       if (!d) return Infinity;
-      return (d.width + 0.8) * (d.stations.reduce((sum, s, k) => sum + (s.b === null ? 45 : 68) + 3 * (d.stations[k + 1]?.nodes.length ?? d.width), 45) + 60 * fan);
+      return (d.width + 0.8) ** narrow * (d.stations.reduce((sum, s, k) => sum + (s.b === null ? 45 : 68) + 3 * (d.stations[k + 1]?.nodes.length ?? d.width), 45) + 60 * fan);
     };
     // The guide is rough, so the natural orders get a chance as well.
     const orders = new Map([...top([...costs.values()], some(24)).map((c) => c.order), ...(best ? [best.diagram.order] : []), ...starts].map((o) => [o.join(), o]));
@@ -472,13 +481,16 @@ export function plan(given, measure, { budget: share = 1, limit: ceiling = Infin
 export function route(diagram, bits, start = 0) {
   let from = start;
   return diagram.stations.map(({ a, b, flip, nodes }) => {
-    const node = nodes[from], layer = node.cells[bits[a]], exit = node.exit[layer];
+    const node = nodes[from], layer = node.cells[a === null ? 0 : bits[a]], exit = node.exit[layer];
     const side = exit.length === 1 ? 0 : Boolean(bits[b]) !== flip ? 1 : -1;
     const step = { from, layer, side, to: exit[side === 1 ? 1 : 0] };
     from = step.to;
     return step;
   });
 }
+
+/** What the marble writes on its way down, one bit for every station that writes. */
+export const written = (diagram, bits) => route(diagram, bits).flatMap((step, k) => ((diagram.stations[k].write ?? null) === null ? [] : [{ bit: diagram.stations[k].write, value: (step.layer === FRONT) !== diagram.stations[k].inverse ? 1 : 0 }]));
 
 /** The value of the bin a marble reaches. */
 export function landing(diagram, bits, start = 0) {
@@ -504,9 +516,9 @@ export function coveringInputs(diagram, seed = 5, given = []) {
   stations.forEach(({ a, b, nodes }, k) => {
     arrive.push(new Map());
     for (const { from, bits } of arrive[k].values()) {
-      for (const x of [0, 1]) for (const y of b === null ? [0] : [0, 1]) {
+      for (const x of a === null ? [0] : [0, 1]) for (const y of b === null ? [0] : [0, 1]) {
         const step = turn(stations[k], nodes[from], x, y), key = `${step.to},${step.layer}`;
-        if (!arrive[k + 1].has(key)) arrive[k + 1].set(key, { from: step.to, bits: [...bits, [a, x], ...(b === null ? [] : [[b, y]])] });
+        if (!arrive[k + 1].has(key)) arrive[k + 1].set(key, { from: step.to, bits: [...bits, ...(a === null ? [] : [[a, x]]), ...(b === null ? [] : [[b, y]])] });
       }
     }
   });
@@ -518,11 +530,11 @@ export function coveringInputs(diagram, seed = 5, given = []) {
   given.forEach(cover);
   stations.forEach(({ a, b, nodes }, k) => {
     for (const [key, { from, bits: before }] of arrive[k]) {
-      for (const x of [0, 1]) for (const y of b === null ? [0] : [0, 1]) {
+      for (const x of a === null ? [0] : [0, 1]) for (const y of b === null ? [0] : [0, 1]) {
         const step = turn(stations[k], nodes[from], x, y);
         if (covered.has(`${k},${key},${step.layer},${step.side}`)) continue;
         const bits = Array.from({ length: n }, () => +(random() < 0.5));
-        for (const [v, value] of [...before, [a, x], ...(b === null ? [] : [[b, y]])]) bits[v] = value;
+        for (const [v, value] of [...before, ...(a === null ? [] : [[a, x]]), ...(b === null ? [] : [[b, y]])]) bits[v] = value;
         cover(bits);
         inputs.push(bits);
       }

@@ -15,21 +15,22 @@ const USAGE = `usage: marblec <program.marble> [more.marble …] [options]
       --marble <mm>    marble diameter, 10 to 25 (default 16)
       --build <how>    one machine, a chain of separate ones, or auto (default)
       --cube           stack layers for a shape closer to a cube
+      --fast           make the marbles arrive sooner, even if it takes more space
+      --no-memory      never let marbles write answers on rods: more reliable, but far larger for long numbers
       --solid-back     one solid back board instead of a see-through plate
-      --wheels         add spinning wheels, for show
       --drops <n>      simulated drops per input tested (default 5, 0 to skip)`;
 
 try {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { out: { type: 'string', short: 'o' }, marble: { type: 'string', default: '16' }, drops: { type: 'string', default: '5' }, build: { type: 'string', default: 'auto' }, cube: { type: 'boolean' }, 'solid-back': { type: 'boolean' }, wheels: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { out: { type: 'string', short: 'o' }, marble: { type: 'string', default: '16' }, drops: { type: 'string', default: '5' }, build: { type: 'string', default: 'auto' }, cube: { type: 'boolean' }, fast: { type: 'boolean' }, 'no-memory': { type: 'boolean' }, 'solid-back': { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   if (values.help || !positionals.length || !['auto', 'one', 'chain'].includes(values.build)) { console.log(USAGE); process.exit(values.help ? 0 : 1); }
   const kernel = await loadKernel();
   const files = positionals.map((name) => ({ name, text: readFileSync(name, 'utf8').replace(/\n?$/, '\n') }));
   let all;
   try {
-    all = compileAll(kernel, files.map((f) => f.text).join(''), { build: values.build, marble: Number(values.marble), cube: values.cube, clear: !values['solid-back'], wheels: values.wheels });
+    all = compileAll(kernel, files.map((f) => f.text).join(''), { build: values.build, marble: Number(values.marble), cube: values.cube, fast: values.fast, memory: !values['no-memory'], clear: !values['solid-back'] });
   } catch (error) {
     // Say which file a mistake is in.
     if (files.length > 1 && error.pos) {
@@ -50,7 +51,9 @@ try {
     console.log(`switches  ${count('depth')} forward/back sliders, ${count('rod')} rods with flaps, ${count('side')} left/right sliders, ${count('fan')} fan sliders`);
     const base = marbles.find((m) => m.base)?.base;
     console.log(`marbles   ${marbles.length}, on ${plans.length} deck(s)${base ? `, each a digit in base ${base}` : ''}`);
-    console.log(`answers   ${plans.reduce((n, p) => n + p.bins.length, 0)} bins`);
+    if (diagram.memory) console.log(`memory    ${plans[0].writers.length} rods that the marble writes the answer on, in binary`);
+    console.log(`time      about ${machine.seconds.toFixed(1)} s for the slowest marble`);
+    if (!diagram.memory) console.log(`answers   ${plans.reduce((n, p) => n + p.bins.length, 0)} bins`);
     console.log(`size      length ${Math.ceil(machine.width)} x width ${Math.ceil(machine.depth)} x height ${Math.ceil(machine.height)} mm, ${Math.round(machine.parts.reduce((sum, p) => sum + p.volume, 0) / 1000)} cm3 of plastic if solid`);
     if (Number(values.drops) > 0) {
       let r;

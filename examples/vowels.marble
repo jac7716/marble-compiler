@@ -1,0 +1,7 @@
+# Up to 12 letters, which is 60 sliders. The machine is 6 m tall.
+# It takes a while to build here.
+machine vowels
+input line: text[12]
+var n = 0
+for letter in line { if letter in "AEIOU" { n += 1 } }
+output n

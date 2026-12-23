@@ -1,0 +1,9 @@
+# Set the 13 digits below any barcode. Shops use this sum to catch typing
+# mistakes: every second digit counts three times, and the total has to end in 0.
+machine barcode
+input code[13]: 4
+var sum = 0
+for i in 0 to 12 {
+  sum = (sum + code[i] * (if i % 2 == 0 then 1 else 3)) % 10
+}
+output if sum == 0 then "OK" else "TYPO"

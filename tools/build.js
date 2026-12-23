@@ -4,7 +4,8 @@ import { build } from 'esbuild';
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 
 const options = { bundle: true, minify: true, write: false, platform: 'browser', target: 'es2022', external: ['module', 'node:*'] };
-const { outputFiles: [worker] } = await build({ ...options, entryPoints: ['app/worker.js'], format: 'iife' });
+// The geometry kernel works out where its wasm file is, although it is handed the bytes. A worker made from text has no address of its own.
+const { outputFiles: [worker] } = await build({ ...options, entryPoints: ['app/worker.js'], format: 'iife', define: { 'import.meta.url': '"file:///"' } });
 const { outputFiles: [bundle] } = await build({
   ...options,
   entryPoints: ['app/main.js'], format: 'esm', loader: { '.wasm': 'binary' }, define: { WORKER_SOURCE: JSON.stringify(worker.text) },

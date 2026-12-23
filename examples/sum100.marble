@@ -1,0 +1,6 @@
+# Numbers of up to 30 digits. One marble, 200 sliders and 101 memory rods, in a
+# machine about 14 m tall and only 8 cm wide. It takes a while to build here.
+machine sum100
+input a: 100
+input b: 100
+output a + b

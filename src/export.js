@@ -112,8 +112,8 @@ function howToRead(marbles) {
 
 function assembly({ plans, plan, marbles, variables, program, answer, width, height, depth, clear }, parts) {
   const { dim } = plan, n = variables.length, controls = controlsOf(plans).map(([{ deck, slider }]) => plans[deck].sliders[slider]), unused = variables.filter((_, v) => !controls.some((s) => s.variable === v));
-  const decks = plans.length, many = marbles.length > 1, wheels = parts.filter((p) => p.kind === 'wheel').length, reading = howToRead(marbles);
-  const rods = plan.sliders.some((s) => s.kind === 'rod'), fans = plan.sliders.some((s) => s.kind === 'fan'), middle = 1 - (plan.low ?? 0), layers = plan.trays?.length ?? 2;
+  const decks = plans.length, many = marbles.length > 1, reading = howToRead(marbles);
+  const memory = plan.writers, rods = plan.sliders.some((s) => s.kind === 'rod'), fans = plan.sliders.some((s) => s.kind === 'fan'), middle = 1 - (plan.low ?? 0), layers = plan.trays?.length ?? 2;
   const screws = 2 * (1 + plan.strips.length + (plan.trays ? plan.trays.filter((t) => t.end > t.top).length : decks));
   const sliders = controls.map((s, k) => s.kind === 'rod' ? `  ${k + 1}. ${variables[s.variable].label}: TURN until the knob shows the value   (forward/backward)` : `  ${k + 1}. ${variables[s.variable].label}: push IN for ${valueIn(s)}, pull OUT for ${1 - valueIn(s)}   (${{ depth: 'forward/backward', side: 'left/right', fan: 'which layer of answers' }[s.kind]})`);
   for (const v of unused) sliders.push(`  ${v.label} has no switch: the answer never depends on it`);
@@ -133,7 +133,7 @@ PARTS (mm)
 ${parts.map((p) => `  ${p.name.padEnd(22)} ${p.size.map((s) => s.toFixed(1)).join(' x ')}`).join('\n')}
 
 You also need
-  - ${many ? `${marbles.length} marbles or balls of ${dim.d} mm` : `one ${dim.d} mm marble or ball`}
+  - ${many ? `${marbles.length} marbles or balls of ${dim.d} mm` : `one ${dim.d} mm marble${memory.length ? ' of glass. A steel ball is too heavy for the memory rods' : ' or ball'}`}
   - ${screws} M3 screws or lengths of M3 rod, up to ${Math.ceil(depth + 4)} mm long, with nuts${fans || decks > 1 ? '\n    (shorter ones where the machine is not as deep)' : ''}
 
 PRINT
@@ -141,13 +141,13 @@ PRINT
   works best for the window.${clear ? ' Print plate-back in clear filament too: it\n  closes the back, and its raised pads fill the gaps in the board.' : '\n  The back is one solid board, in any filament, and needs no plate.'}
   The left/right sliders have wedges on both faces, so print them with supports.
   The frame of board-front also bridges each
-  forward/backward slider: add supports there if your printer sags.${rods ? '\n  Print the rods with supports under the flaps.' : ''}${fans ? '\n  The purple sliders in the app (which layer of answers) are deep. Print them\n  standing on their closed top face, so the hollows point up.' : ''}
+  forward/backward slider: add supports there if your printer sags.${rods ? '\n  Print the rods with supports under the flaps.' : ''}${memory.length ? '\n  Print the memory rods with supports, and their blocks solid (100% infill):\n  the weight tips the rod over. Sand the rod until it turns very easily.' : ''}${fans ? '\n  The purple sliders in the app (which layer of answers) are deep. Print them\n  standing on their closed top face, so the hollows point up.' : ''}
 
 ASSEMBLE
   1. Lay board-front face down. From the back, lay in the thin left/right
      sliders first, so their wedges poke through to the front. Then lay in
      the thick forward/backward sliders, with their end plates outside the
-     frame.${rods ? '\n     Lay the rods with flaps in their grooves, flaps through the openings.' : ''}
+     frame.${rods ? '\n     Lay the rods with flaps in their grooves, flaps through the openings.' : ''}${memory.length ? '\n     Lay each memory rod in its groove, paddles through the small openings and\n     its block outside the frame. Memory-01 goes at the top. If a rod\n     sometimes bounces back, stick a bit of felt or tape on the pegs beside it.' : ''}
 ${fans ? `     The lower part of this machine has ${layers} layers, numbered from the front.
      Before all this, lay window-lower and layer-1 face down. Stack the pieces up
      to layer-${middle} on it, "a" above "b" above "c", then board-front above those.
@@ -157,15 +157,15 @@ ${fans ? `     The lower part of this machine has ${layers} layers, numbered fro
 ${decks > 1 ? `     This machine is ${decks} decks deep. Do steps 1 and 2 for each deck, using the
      parts whose names start with deck-1, deck-2 and so on. Then stack them,
      deck 1 in front: the back of each deck closes the one behind it.
-` : ''}  3. Turn it over.${wheels ? ' Put each wheel on its pin. It must spin freely.\n    ' : ''} Add the window, and screw it all together. Do not
-     overtighten: every slider${rods ? ' and rod' : ''} must move freely.${decks > 1 ? `
+` : ''}  3. Turn it over. Add the window, and screw it all together. Do not
+     overtighten: every slider${rods || memory.length ? ' and rod' : ''} must move freely.${decks > 1 ? `
      Push the handles over the slider ends, so that one handle moves the
      sliders of all decks.` : ''}
   4. Lean the machine back about 20 degrees from upright.${plan.trays || decks > 1 ? '\n     The bins are set out like stairs, so read them all from the front.' : ''}
 
 USE
   Set each slider all the way in or all the way out, then drop ${many ? `a marble in\n  each of the ${marbles.length} openings at` : 'the marble in at'} the top.${reading.map((line) => `\n  ${line}`).join('')}
-  The number on a slider's knob is the value when it is pushed in.${rods ? '\n  A square knob shows its value now: turn it a quarter turn to change it.' : ''}
+  The number on a slider's knob is the value when it is pushed in.${memory.length ? `\n  The marble tips the memory rods on its way. Add up what the blocks say, where 0\n  counts for nothing:\n${memory.map((w) => `    ${w.name}: 0 or ${w.worth}`).join('\n')}\n  Nothing has to be reset. The next marble writes over all of them.` : ''}${rods ? '\n  A square knob shows its value now: turn it a quarter turn to change it.' : ''}
 ${sliders.join('\n')}
 
 ANSWERS

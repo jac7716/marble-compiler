@@ -93,18 +93,6 @@ for d in 2 to 7 {
 }
 output if prime then "PRIME" else "NO"
 ` },
-  { id: 'tictactoe', start: { sq: 273 }, group: 'Complex', title: 'Tic-tac-toe winner', source: `# Each switch is one square: 1 means X is there.
-# Has X won?
-machine tictactoe
-input sq: 9
-fn line(x, y, z) = sq[x] and sq[y] and sq[z]
-var win = line(0, 4, 8) or line(2, 4, 6)
-for i in 0 to 2 {
-  win = win or line(3 * i, 3 * i + 1, 3 * i + 2)
-  win = win or line(i, i + 3, i + 6)
-}
-output if win then "X WINS" else "NO"
-` },
   { id: 'nim', start: { a: 1, b: 2, c: 2 }, group: 'Complex', title: 'Nim', source: `# Three piles of up to 3 stones. Take any number from one
 # pile; whoever takes the last stone wins. Your turn:
 # can you force a win?
@@ -345,7 +333,8 @@ machine square
 input n: 8
 output n * n
 ` },
-  { id: 'sum', start: { a: 200, b: 99 }, group: 'Several marbles', title: 'Add two numbers up to 255', source: `# 511 different answers, so each marble gives one digit.
+  { id: 'sum', start: { a: 200, b: 99 }, group: 'Several marbles', title: 'Add two numbers up to 255', source: `# 511 different answers. One marble writes the sum on memory rods, or, with
+# rods turned off, each of nine marbles gives one digit.
 machine sum
 input a: 8
 input b: 8
@@ -398,11 +387,33 @@ for i in 15 downto 0 {
 }
 output crc[3], crc[2], crc[1], crc[0]
 ` },
-  { id: 'sum16', start: { a: 54321, b: 11111 }, group: 'Several marbles', title: 'Add two numbers up to 65,535', source: `# 131,071 different answers. Each marble gives one digit.
+  { id: 'sum16', start: { a: 54321, b: 11111 }, group: 'Several marbles', title: 'Add two numbers up to 65,535', source: `# 131,071 different answers, written on memory rods by one marble, or given
+# digit by digit by 17 marbles if rods are turned off.
 machine sum16
 input a: 16
 input b: 16
 output a + b
+` },
+  { id: 'tictactoe', start: { sq: 273 }, group: 'Several marbles', title: 'Tic-tac-toe winner', source: `# Each switch is one square: 1 means X is there. How has X won?
+# A marble for each way to win: smaller and faster than one marble for all.
+machine tictactoe
+input sq: 9
+fn line(x, y, z) = if sq[x] and sq[y] and sq[z] then 1 else 0
+fn across(i) = line(3 * i, 3 * i + 1, 3 * i + 2)
+fn down(i) = line(i, i + 3, i + 6)
+let rows = across(0) + across(1) + across(2)
+let columns = down(0) + down(1) + down(2)
+let diagonals = line(0, 4, 8) + line(2, 4, 6)
+output row = rows > 0, column = columns > 0, diagonal = diagonals > 0
+` },
+  { id: 'counted', start: { cards: [3, 1, 2, 0, 3, 3, 1, 2] }, group: 'Several marbles', title: 'Sort eight cards by counting', source: `# Each marble counts the cards of one kind. Lay down that many zeros, ones,
+# twos and threes, and the cards are sorted. "Sort a list" uses one marble that
+# has to remember the whole list, and does not even fit with eight cards.
+machine counted
+input cards[8]: 2
+var count = [0] * 4
+for c in cards { count[c] += 1 }
+output zeros = count[0], ones = count[1], twos = count[2], threes = count[3]
 ` },
   { id: 'sounds', start: { word: 'CAT' }, group: 'Lists, sets and text', title: 'What does the animal say?', source: `# Text in, text out. Try CAT, DOG, COW or PIG.
 machine sounds
@@ -478,5 +489,48 @@ machine bigger
 input a: 16
 input b: 16
 output if a > b then "A" else if a < b then "B" else "TIE"
+` },
+  { id: 'sum100', start: { a: 999999999999999999999999999999n, b: 1n }, group: 'Showcase (very large)', title: 'Add two 100-bit numbers', source: `# Numbers of up to 30 digits. One marble, 200 sliders and 101 memory rods, in a
+# machine about 14 m tall and only 8 cm wide. It takes a while to build here.
+machine sum100
+input a: 100
+input b: 100
+output a + b
+` },
+  { id: 'times9', start: { a: 365, b: 24 }, group: 'Showcase (very large)', title: 'Multiply 2 9-bit numbers', source: `# Long multiplication by 27 marbles on seven decks. Every marble does a part
+# of the work, and you add up what they say.
+machine times9
+input a: 9
+input b: 9
+output a * b
+` },
+  { id: 'barcode', start: { code: [4, 0, 0, 6, 3, 8, 1, 3, 3, 3, 9, 3, 1] }, group: 'Showcase (very large)', title: 'Check a product barcode', source: `# Set the 13 digits below any barcode. Shops use this sum to catch typing
+# mistakes: every second digit counts three times, and the total has to end in 0.
+machine barcode
+input code[13]: 4
+var sum = 0
+for i in 0 to 12 {
+  sum = (sum + code[i] * (if i % 2 == 0 then 1 else 3)) % 10
+}
+output if sum == 0 then "OK" else "TYPO"
+` },
+  { id: 'prime14', start: { n: 16381 }, group: 'Showcase (very large)', title: 'Check primes up to 16383', source: `# If n is not prime, one of these primes divides it. The numbers are shared out
+# between 32 marbles: each one only knows the primes in its own stretch of 512.
+machine prime14
+input n: 14
+var prime = n >= 2
+for d in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53,
+          59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127] {
+  if n > d and n % d == 0 { prime = 0 }
+}
+output if prime then "PRIME" else "NOT PRIME"
+` },
+  { id: 'vowels', start: { line: 'MARBLES ROLL' }, group: 'Showcase (very large)', title: 'Count the vowels in a sentence', source: `# Up to 12 letters, which is 60 sliders. The machine is 6 m tall.
+# It takes a while to build here.
+machine vowels
+input line: text[12]
+var n = 0
+for letter in line { if letter in "AEIOU" { n += 1 } }
+output n
 ` },
 ];

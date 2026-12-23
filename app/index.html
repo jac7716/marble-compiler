@@ -9,100 +9,118 @@
 <body>
 <header>
   <h1>Marble Compiler</h1>
-  <p>Write a program. Get a 3D machine that works it out with falling marbles.</p>
+  <p>Turns small programs into marble runs you can 3D print.</p>
 </header>
 <main>
   <section class="code" aria-label="Program">
-    <div class="row">
-      <label for="example">Start from</label>
-      <select id="example"></select>
+    <div class="field">
+      <span id="exampleslabel">Examples</span>
+      <div class="menu">
+        <button id="example" type="button" aria-expanded="false" aria-controls="examples" aria-labelledby="exampleslabel example"></button>
+        <div id="examples" role="group" aria-labelledby="exampleslabel" hidden></div>
+      </div>
     </div>
-    <div class="row">
-      <button id="own" type="button">Write your own</button>
-      <button id="reset" type="button" hidden></button>
-    </div>
-    <div class="row">
-      <label for="use">Add a program to use</label>
-      <select id="use"><option value="">Choose…</option></select>
+    <div class="field">
+      <label for="use">Functions</label>
+      <select id="use"><option value="">Add one to your program…</option></select>
     </div>
     <div class="editor">
       <div id="lines" aria-hidden="true"><pre></pre></div>
       <textarea id="source" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Program source" aria-describedby="error"></textarea>
     </div>
     <p id="error" role="status"></p>
-    <button id="goto" type="button" hidden></button>
-    <dl id="facts"></dl>
+    <div class="row">
+      <button id="goto" type="button" hidden></button>
+      <button id="own" type="button">Write your own</button>
+      <button id="reset" type="button" hidden></button>
+    </div>
     <details>
       <summary>Language reference</summary>
-      <ul>
-        <li><code>input a: 4</code> is a four-bit number, 0 to 15. <code>input a</code> is one bit. There is room for 1,000 bits, but every bit makes the machine taller and slower to work out: over about 30, expect minutes and metres.</li>
-        <li><code>input cards[5]: 2</code> is a list of five two-bit numbers. <code>input word: text[4]</code> is a text of up to four characters: A to Z and <code>. , ! ? -</code></li>
-        <li><code>let</code> names a value. <code>var</code> makes one you can change with <code>=</code>, <code>+=</code> and so on. Inputs can change too.</li>
-        <li><code>for i in 0 to 7 { … }</code>, or <code>7 downto 0</code></li>
-        <li><code>while x &gt; 0 { … }</code> repeats, up to 1,000 times</li>
-        <li><code>if … { … } else { … }</code>, or <code>if … then … else …</code> inside a value</li>
-        <li><code>fn double(x) = x * 2</code>, or a block that ends in <code>return</code></li>
-        <li>A program can hold several machines, each starting with <code>machine name</code>. The last one is built, and can use the ones above it: <code>add(a, b)</code>. If one gives several answers, you get a list.</li>
-        <li><code>[31, 28, 31]</code> is a list, and <code>[0] * 8</code> is eight zeros. <code>days[i]</code> reads or changes an item, and <code>n[i]</code> reads one bit of a number. <code>len sum min max</code> work on lists.</li>
-        <li><code>{1, 3}</code> is a set and <code>{}</code> an empty one. <code>s |= {x}</code> adds to it. <code>| &amp; - ^</code> combine two sets.</li>
-        <li><code>x in s</code> looks in a list, a set or a text. <code>for x in s { … }</code> goes through it.</li>
-        <li><code>code("A")</code> is 1 and <code>char(1)</code> is <code>"A"</code>. <code>+</code> puts texts together. A text as the answer gets a marble for each character.</li>
-        <li><code>+ - * / %</code>, <code>&amp; | ^ &lt;&lt; &gt;&gt;</code>, <code>and or not</code>, <code>== != &lt; &lt;= &gt; &gt;=</code>, <code>min max abs</code></li>
-        <li><code>output</code> picks the bin and ends the program. It can go inside an <code>if</code>. Text like <code>"PASS"</code> works too.</li>
-        <li><code>output q = a / b, r = a % b</code> gives several answers. Each can get a marble of its own.</li>
-      </ul>
+      <dl class="language">
+        <dt><code>input a: 4</code></dt><dd>A four-bit number, 0 to 15. Up to 1,000 bits in total, but past 30 or so expect a long wait and a very tall machine.</dd>
+        <dt><code>input cards[5]: 2</code></dt><dd>A list of five two-bit numbers</dd>
+        <dt><code>input word: text[4]</code></dt><dd>Up to four characters: A to Z and <code>. , ! ? -</code></dd>
+        <dt><code>let x = a + 1</code></dt><dd>A value. Use <code>var</code> if it has to change later.</dd>
+        <dt><code>if a &gt; b { … } else { … }</code></dt><dd>Inside a value: <code>if a &gt; b then a else b</code></dd>
+        <dt><code>for i in 0 to 7 { … }</code></dt><dd>Also <code>7 downto 0</code>, or <code>for x in list</code></dd>
+        <dt><code>while x &gt; 0 { … }</code></dt><dd>Up to 1,000 rounds</dd>
+        <dt><code>fn double(x) = x * 2</code></dt><dd>Longer ones go in braces and end with <code>return</code></dd>
+        <dt><code>output a + b</code></dt><dd>Picks the bin and stops. Text works too: <code>"PASS"</code></dd>
+        <dt><code>output q = a / b, r = a % b</code></dt><dd>Several answers, usually one marble each</dd>
+        <dt><code>[31, 28, 31]</code></dt><dd>A list. <code>[0] * 8</code> is eight zeros, <code>days[i]</code> one item. <code>len sum min max</code> work on lists.</dd>
+        <dt><code>n[i]</code></dt><dd>One bit of a number</dd>
+        <dt><code>{1, 3}</code></dt><dd>A set. <code>s |= {x}</code> adds to it, and <code>| &amp; - ^</code> combine two.</dd>
+        <dt><code>x in s</code></dt><dd>Is it in this list, set or text?</dd>
+        <dt><code>code("A")</code></dt><dd>1, and <code>char(1)</code> is <code>"A"</code>. <code>+</code> joins texts.</dd>
+        <dt><code>machine name</code></dt><dd>Starts a program. With several in one file, the last one is built and can call the others: <code>add(a, b)</code></dd>
+        <dt>Operators</dt><dd><code>+ - * / %</code> <code>&amp; | ^ &lt;&lt; &gt;&gt;</code> <code>== != &lt; &lt;= &gt; &gt;=</code> <code>and or not</code> <code>min max abs</code></dd>
+      </dl>
     </details>
+    <h2>Build options</h2>
+    <div class="options">
+      <label class="check"><input type="checkbox" id="fast"> Make it fast</label>
+      <label class="check"><input type="checkbox" id="cube"> Stack into a cube shape</label>
+      <label class="check"><input type="checkbox" id="clear" checked> See-through back</label>
+      <label class="check"><input type="checkbox" id="memory" checked aria-describedby="memorynote"> Memory rods</label>
+      <p class="note" id="memorynote"></p>
+      <div class="field">
+        <label for="marble">Marble</label>
+        <select id="marble">
+          <option value="10">10 mm</option>
+          <option value="12.7">12.7 mm (½ in)</option>
+          <option value="16" selected>16 mm (standard)</option>
+          <option value="25">25 mm (shooter)</option>
+        </select>
+      </div>
+      <label class="field" id="buildas" hidden><span>Build as</span> <select id="build"><option value="auto">whatever is smaller</option><option value="one">one machine</option><option value="chain">separate machines</option></select></label>
+    </div>
   </section>
 
   <section class="stage" aria-label="Machine">
-    <div class="controls">
+    <div class="deck">
       <div id="inputs"></div>
-      <button id="drop" class="primary">Drop marble</button>
-      <label class="check"><input type="checkbox" id="slow" checked> Slow motion</label>
-    </div>
-    <div class="controls shape">
-      <label class="check"><input type="checkbox" id="cube"> Stack into a cube shape</label>
-      <label class="check"><input type="checkbox" id="wheels"> Spinning wheels</label>
-      <label class="check"><input type="checkbox" id="clear" checked> See-through back</label>
-      <label class="check" id="buildas" hidden>Build as <select id="build"><option value="auto">whatever is best</option><option value="one">one machine</option><option value="chain">separate machines</option></select></label>
+      <div class="go">
+        <button id="drop" class="primary">Drop marble</button>
+        <label class="check"><input type="checkbox" id="slow" checked> Slow motion</label>
+      </div>
     </div>
     <p id="warning" role="status" hidden></p>
     <div id="steps" role="group" aria-label="Steps" hidden></div>
     <p class="note" id="stepnote" hidden></p>
-    <p id="answer" role="status"></p>
-    <div id="board"></div>
-    <div class="controls view">
+    <div class="window">
+      <div id="board"></div>
+      <p id="answer" role="status"></p>
+      <p id="busy" role="status"></p>
+    </div>
+    <div class="view">
       <span class="group" role="group" aria-label="View from">
         <button data-look="front">Front</button><button data-look="angle">Corner</button><button data-look="back">Behind</button>
       </span>
       <label class="check">Pull apart <input type="range" id="apart" min="0" max="1" step="0.01" value="0"></label>
       <label class="check"><input type="checkbox" id="follow"> <span id="followtext">Follow the marble</span></label>
     </div>
-    <p class="note"><i class="swatch depth"></i>Orange sliders send the marble forward or backward. <span id="rods" hidden><i class="swatch rod"></i>Green rods do the same with flaps that turn. </span><span id="fans" hidden><i class="swatch fan"></i>Purple sliders spread the answers over more layers. </span><i class="swatch side"></i>Yellow ones send it left or right. <span id="spins" hidden><i class="swatch wheel"></i>Red wheels spin as marbles pass. </span>Click a slider to flip it, drag to turn the machine, scroll to zoom.</p>
+    <ul class="key" aria-label="Colours">
+      <li id="depths"><i class="swatch depth"></i>front or back</li>
+      <li id="sides"><i class="swatch side"></i>left or right</li>
+      <li id="rods" hidden><i class="swatch rod"></i>front or back, with flaps</li>
+      <li id="fans" hidden><i class="swatch fan"></i>picks a layer of bins</li>
+      <li id="memories" hidden><i class="swatch writer"></i>memory rod, tipped by the marble</li>
+      <li class="hint">Click a slider to flip it. Drag to turn, scroll to zoom.</li>
+    </ul>
   </section>
 
   <section class="proof" aria-label="Results">
+    <h2>Size</h2>
+    <dl id="dimensions"></dl>
+    <p class="note" id="size"></p>
+    <button id="download">Download print files</button>
+    <h2>Parts</h2>
+    <dl id="facts"></dl>
     <h2 id="tabletitle">Every input</h2>
     <p class="note" id="coverage"></p>
     <button id="stress" disabled>Test every input</button>
     <p id="verdict" role="status"></p>
     <div class="table"><table id="table"></table></div>
-    <h2>Size</h2>
-    <dl id="dimensions"></dl>
-    <p class="note" id="size"></p>
-    <h2>Build it</h2>
-    <div class="row">
-      <label for="marble">Marble</label>
-      <select id="marble">
-        <option value="10">10 mm</option>
-        <option value="12.7">12.7 mm (½ in)</option>
-        <option value="16" selected>16 mm (standard)</option>
-        <option value="25">25 mm (shooter)</option>
-      </select>
-    </div>
-    <p class="note" id="clearnote"></p>
-    <button id="download">Download print files</button>
-    <p class="note">STL files and assembly notes. The design is tested in simulation, not yet in plastic, so print a small machine first.</p>
   </section>
 </main>
 <script type="module">/*SCRIPT*/</script>

@@ -1,17 +1,17 @@
 // The 3D view. It draws the very triangles the marble collides with.
 import {
-  AmbientLight, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, EdgesGeometry, GreaterDepth, Group,
+  AmbientLight, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, GreaterDepth, Group,
   HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   PerspectiveCamera, Quaternion, Raycaster, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { pose, knobStart, KNOB, KNOB_FRONT, HANDLE } from '../src/machine.js';
 import { deckDepth } from '../src/layout.js';
-import { binText, knobText } from '../src/geometry.js';
+import { binText, knobText, writerText } from '../src/geometry.js';
 
 // Boards from the frontmost possible layer, -3, to the rearmost, 4.
 const BOARDS = ['#7d6fd0', '#5f68cc', '#3f64c8', '#1f5fbf', '#2f7f93', '#338f8a', '#4a9c92', '#64a99c'];
-const COLORS = { track: '#dfe9f7', depth: '#f28c1b', side: '#f6cf3a', rod: '#4fb36a', fan: '#b58cf0', cover: '#dfeaf5', text: '#ffffff', knobText: '#3b1f00', hit: '#ffd54a', wheel: '#e5533d' };
+const COLORS = { track: '#dfe9f7', depth: '#f28c1b', side: '#f6cf3a', rod: '#4fb36a', fan: '#b58cf0', cover: '#dfeaf5', text: '#ffffff', knobText: '#3b1f00', hit: '#ffd54a', writer: '#e05a9b' };
 // One colour for each marble. The first is the usual one.
 const MARBLES = ['#d81b60', '#1e88e5', '#ffb300', '#43a047', '#8e24aa', '#fb6a00', '#00acc1', '#6d4c41', '#c0ca33', '#3949ab', '#ec407a', '#26a69a', '#7e57c2', '#ef5350', '#9e9d24', '#546e7a', '#880e4f', '#0d47a1', '#ff8f00', '#1b5e20', '#ba68c8', '#ffab91', '#80deea', '#3e2723', '#aed581', '#90a4ae'];
 const LEAN = (20 * Math.PI) / 180;
@@ -19,10 +19,21 @@ const MAX_DOTS = 4000, DOT_GAP = 3;
 const DIRECTIONS = { front: [0, 0.05, 1], angle: [0.5, 0.05, 1], back: [-0.5, 0.05, -1] };
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
+/** Tracks by height, so a point only has to be compared with those beside it. `h` is half the width of a track. */
+const BAND = 20;
+function inBands(lines, h) {
+  const bands = new Map();
+  for (const line of lines) for (let b = Math.floor((line[1] - h) / BAND); b <= Math.floor((line[3] + h) / BAND); b++) { if (!bands.has(b)) bands.set(b, []); bands.get(b).push(line); }
+  return bands;
+}
+
+/** Edges get a line if the faces beside them are at least 30 degrees apart. */
+const SHARP = Math.cos(Math.PI / 6);
+
 /** One corner list per triangle, so that every face can have its own colour. */
 function faceted({ vertices, triangles }, colorOf) {
   const position = new Float32Array(triangles.length * 3), color = colorOf && new Float32Array(triangles.length * 3);
-  triangles.forEach((v, i) => position.set(vertices.subarray(3 * v, 3 * v + 3), 3 * i));
+  triangles.forEach((v, i) => { position[3 * i] = vertices[3 * v]; position[3 * i + 1] = vertices[3 * v + 1]; position[3 * i + 2] = vertices[3 * v + 2]; });
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(position, 3));
   geometry.computeVertexNormals();
@@ -30,7 +41,7 @@ function faceted({ vertices, triangles }, colorOf) {
     const n = geometry.attributes.normal.array;
     for (let i = 0; i < position.length; i += 9) {
       const c = colorOf(n[i + 2], (position[i] + position[i + 3] + position[i + 6]) / 3, (position[i + 1] + position[i + 4] + position[i + 7]) / 3);
-      for (let k = 0; k < 9; k += 3) color.set([c.r, c.g, c.b], i + k);
+      for (let k = i; k < i + 9; k += 3) { color[k] = c.r; color[k + 1] = c.g; color[k + 2] = c.b; }
     }
     geometry.setAttribute('color', new BufferAttribute(color, 3));
   }
@@ -38,9 +49,20 @@ function faceted({ vertices, triangles }, colorOf) {
 }
 
 /** Outlines of a part, leaving out its lettering, which they would clutter. */
-function outlines(geometry, keep) {
-  const edges = new EdgesGeometry(geometry, 30), p = edges.attributes.position.array, kept = [];
-  for (let i = 0; i < p.length; i += 6) if (keep(p[i], p[i + 1], p[i + 2]) || keep(p[i + 3], p[i + 4], p[i + 5])) kept.push(...p.subarray(i, i + 6));
+function outlines(geometry, { triangles }, keep) {
+  // The corners have numbers, so this is far quicker than three's which compares positions.
+  const p = geometry.attributes.position.array, n = geometry.attributes.normal.array, count = p.length / 9, first = new Map(), kept = [];
+  let most = 0;
+  for (const v of triangles) if (v > most) most = v;
+  for (let t = 0; t < count; t++) for (let c = 0; c < 3; c++) {
+    const i = 3 * t + c, j = 3 * t + ((c + 1) % 3), a = triangles[i], b = triangles[j], key = a < b ? a * (most + 1) + b : b * (most + 1) + a, other = first.get(key);
+    if (other === undefined) { first.set(key, t); continue; }
+    first.delete(key);
+    const u = 9 * t, v = 9 * other;
+    if (n[u] * n[v] + n[u + 1] * n[v + 1] + n[u + 2] * n[v + 2] > SHARP) continue;
+    if (keep(p[3 * i], p[3 * i + 1], p[3 * i + 2]) || keep(p[3 * j], p[3 * j + 1], p[3 * j + 2])) kept.push(p[3 * i], p[3 * i + 1], p[3 * i + 2], p[3 * j], p[3 * j + 1], p[3 * j + 2]);
+  }
+  const edges = new BufferGeometry();
   edges.setAttribute('position', new BufferAttribute(Float32Array.from(kept), 3));
   return edges;
 }
@@ -93,7 +115,7 @@ export function createView(container, { onSlider }) {
   const dots = new InstancedMesh(new SphereGeometry(1.5, 8, 6), new MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, depthTest: false, depthWrite: false }), MAX_DOTS);
   dots.frustumCulled = false; dots.renderOrder = 2;
 
-  let machine = null, plan = null, parts = [], wheels = [], bars = [], hits = [], trail = [], spots = [], apart = 0, gap = 0, follow = null, pending = false, lastFrame = 0;
+  let machine = null, plan = null, parts = [], rods = [], bars = [], hits = [], trail = [], spots = [], apart = 0, gap = 0, follow = null, pending = false, lastFrame = 0;
 
   // Where a point at depth z goes when the boards are pulled apart.
   const range = () => (machine.plans.length > 1 ? [0, 2 * machine.plans.length - 1] : [plan.low ?? 0, plan.high ?? 1]);
@@ -171,7 +193,7 @@ export function createView(container, { onSlider }) {
       ...plan.tracks.filter((t) => t.layer === layer).flatMap(({ points }) => points.slice(1).map((p, i) => [...points[i], ...p])),
       ...(plan.trays ? plan.runs.filter((r) => r.layer === layer).map((r) => [r.x, r.y0, r.x, r.y1]) : plan.bins.map((b) => [b.x, plan.binTop, b.x, plan.height - dim.label])), ...plan.starts.map((x) => [x, 0, x, plan.funnel]),
     ];
-    const onTrack = (list, x, y) => list.some(([ax, ay, bx, by]) => {
+    const onTrack = (bands, x, y) => (bands.get(Math.floor(y / BAND)) ?? []).some(([ax, ay, bx, by]) => {
       if (y < ay - h || y > by + h) return false;
       const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
       return Math.hypot(x - ax - t * dx, y - ay - t * dy) < h + 0.1;
@@ -180,7 +202,7 @@ export function createView(container, { onSlider }) {
       const plan = machine.plans[part.deck], group = new Group(), slider = plan.sliders[part.slider];
       let pivot = null, material, geometry, edges, keep = () => true;
       if (part.kind === 'board') {
-        const base = new Color(BOARDS[(part.layer + 3 + 2 * part.deck) % BOARDS.length]), list = lines(plan, part.layer), z0 = -part.layer * dim.back, foot = plan.trays ? plan.height - plan.trays[part.layer - plan.low].end : part.layer ? -100 : 0;
+        const base = new Color(BOARDS[(part.layer + 3 + 2 * part.deck) % BOARDS.length]), list = inBands(lines(plan, part.layer), h), z0 = -part.layer * dim.back, foot = plan.trays ? plan.height - plan.trays[part.layer - plan.low].end : part.layer ? -100 : 0;
         geometry = faceted(part, (nz, x, y) => (nz > 0.3 && onTrack(list, x, plan.height - y) ? track : base));
         material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }); edges = '#0c2a55';
         keep = (x, y, z) => z < z0 || y - foot < 1 || y - foot > dim.label - 1;
@@ -189,23 +211,27 @@ export function createView(container, { onSlider }) {
         geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS[part.kind], roughness: 0.6 }); edges = '#7a3f00';
         const level = slider.kind === 'rod' ? 5.51 - dim.mid / 2 : KNOB_FRONT + (part.handle ? HANDLE - part.deck * pitchOf() : 0) + 0.01 + (slider.z ?? 0);
         keep = (x, y, z) => x < knob || (z < level && (slider.kind !== 'rod' || Math.abs(plan.height - y - slider.axis) < 5.51));
-      } else if (part.kind === 'wheel') {
-        geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS.wheel, roughness: 0.5 }); edges = '#6d1d10';
-        // Turns about its own axle.
-        const { x, y } = plan.wheels[part.wheel];
-        geometry.translate(-x, y - plan.height, 0);
-        pivot = new Group(); pivot.position.set(x, plan.height - y, 0);
+      } else if (part.kind === 'writer') {
+        geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS.writer, roughness: 0.6 }); edges = '#6d1440';
+        // Turns about the middle of the rod.
+        const { axis } = plan.writers[part.writer], home = [0, axis - plan.height, dim.mid / 2];
+        geometry.translate(...home);
+        pivot = new Group(); pivot.position.set(...home.map((v) => -v));
+        for (const { rects, z, angle } of writerText(plan, part.writer)) {
+          const face = new Group(), text = rectangles(rects, z + 0.04, plan.height, COLORS.text);
+          text.position.set(...home); face.rotation.x = angle; face.add(text); pivot.add(face);
+        }
       } else {
         geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS.cover, transparent: true, opacity: 0.16, roughness: 0.2, depthWrite: false }); edges = '#7f93a8';
       }
       const mesh = new Mesh(geometry, material);
       if (part.kind === 'cover') mesh.renderOrder = 4;
-      (pivot ?? group).add(mesh, new LineSegments(outlines(geometry, keep), new LineBasicMaterial({ color: edges, transparent: true, opacity: 0.45 })));
+      (pivot ?? group).add(mesh, new LineSegments(outlines(geometry, part, keep), new LineBasicMaterial({ color: edges, transparent: true, opacity: 0.45 })));
       if (pivot) group.add(pivot);
       root.add(group);
       return { ...part, group, mesh, pivot };
     });
-    wheels = parts.filter((p) => p.pivot);
+    rods = parts.filter((p) => p.kind === 'writer');
     bars = parts.filter((p) => p.slider !== undefined).map((p) => {
       const plan = machine.plans[p.deck], mover = plan.sliders[p.slider];
       p.mesh.userData.variable = mover.variable;
@@ -251,7 +277,7 @@ export function createView(container, { onSlider }) {
   const at = new Vector3(), matrix = new Matrix4();
   const putDot = (i) => { place(at, trail[i]); dots.setMatrixAt(i, matrix.makeTranslation(at)); };
 
-  /** Show the marbles and wheels where the simulation has them. */
+  /** Show the marbles and rods where the simulation has them. */
   function showMarbles(runs) {
     runs.forEach((m, i) => showMarble(m, i));
     if (follow) { const going = runs.flatMap((m, i) => (m.done ? [] : [i])); if (going.length) follow.going = going; }
@@ -262,7 +288,7 @@ export function createView(container, { onSlider }) {
   function showMarble(m, i) {
     const { deck } = machine.marbles[i], last = spots[i]?.dot, marble = marbleAt(i), spot = [m.x, m.y, m.z, deck];
     spot.dot = last; spots[i] = spot;
-    for (const w of m.wheels) for (const p of wheels) if (p.deck === deck && p.wheel === w.wheel) p.pivot.rotation.z = -w.angle;
+    for (const b of m.rods) for (const p of rods) if (p.writer === b.writer) p.pivot.rotation.x = b.angle;
     if (trail.length < MAX_DOTS && (!last || Math.hypot(last[0] - m.x, last[1] - m.y, last[2] - m.z) > DOT_GAP)) {
       spot.dot = spot;
       trail.push(spot); putDot(trail.length - 1);
@@ -284,7 +310,7 @@ export function createView(container, { onSlider }) {
     gap = (amount * Math.max(110, Math.min(700, plan.width * 1.5)) * 2) / (range()[1] - range()[0] + 1);
     for (const p of parts) {
       // Handles stay with the deck in the middle.
-      const level = p.handle ? range()[1] / 2 : 2 * p.deck + (p.mover ? 0.5 : p.layer ?? 0);
+      const level = p.handle ? range()[1] / 2 : 2 * p.deck + (p.mover || p.kind === 'writer' ? 0.5 : p.layer ?? 0);
       if (p.mover) { p.baseZ = p.z - gap * level; putBar(p); } else p.group.position.set(0, p.y, p.z - gap * level + (p.kind === 'cover' ? (p.back ? -0.6 : 0.6) * gap : 0));
     }
     trail.forEach((_, i) => putDot(i));

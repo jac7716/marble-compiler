@@ -92,7 +92,7 @@ test('bins say whose they are, and how to read them', () => {
 });
 
 test('a stack of decks is closer to a cube', () => {
-  const source = 'input a: 8, b: 8\noutput a + b', flat = design(source), cube = design(source, { cube: true });
+  const source = 'input a: 8, b: 8\noutput a + b', flat = design(source, { memory: false }), cube = design(source, { cube: true });
   assert.ok(cube.decks.length > 1);
   assert.ok(flat.marbles.length > 1);
 });
