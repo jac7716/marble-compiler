@@ -102,7 +102,7 @@ export function createView(container, { onSlider }) {
   sun.position.set(-0.5, 0.9, 1); fill.position.set(0.7, -0.2, -1);
   scene.add(root, sun, fill, new HemisphereLight('#ffffff', '#9fb2c8', 1), new AmbientLight('#ffffff', 0.35));
   const controls = new OrbitControls(camera, canvas);
-  controls.zoomToCursor = true; controls.maxDistance = 30000; controls.minDistance = 60;
+  controls.zoomToCursor = true; controls.maxDistance = 60000; controls.minDistance = 60;
 
   // Highlighted marbles are drawn on top of everything, with a white rim.
   let bold = false;
@@ -138,7 +138,7 @@ export function createView(container, { onSlider }) {
     return line;
   });
 
-  let machine = null, plan = null, parts = [], rods = [], bars = [], hits = [], trail = [], spots = [], dotGap = DOT_GAP, faded = 0, apart = 0, gap = 0, follow = null, pending = false, lastFrame = 0;
+  let machine = null, plan = null, parts = [], rods = [], bars = [], hits = [], trail = [], spots = [], dotGap = DOT_GAP, faded = 0, apart = 0, gap = 0, follow = null, turned = false, pending = false, lastFrame = 0;
 
   // Where a point at depth z goes when the boards are pulled apart.
   const range = () => (machine.plans.length > 1 ? [0, 2 * machine.plans.length - 1] : [plan.low ?? 0, plan.high ?? 1]);
@@ -183,6 +183,7 @@ export function createView(container, { onSlider }) {
     if (moving) request();
   }
   controls.addEventListener('change', request);
+  controls.addEventListener('start', () => { turned = true; });
 
   /** Highlighted marbles grow when they are far away, so they can still be seen. */
   function sizeMarbles() {
@@ -196,7 +197,7 @@ export function createView(container, { onSlider }) {
   /** Move the camera so the whole machine is in view, from a named direction. */
   function look(direction = 'angle') {
     if (!plan) return;
-    follow = null;
+    follow = null; turned = false;
     const { dim, pitch } = plan, { width, height } = machine, left = -pitch - dim.stop, right = width + pitch + dim.stop + KNOB;
     root.updateMatrixWorld();
     const [low, high] = range(), back = (machine.plans.length > 1 ? -(machine.plans.length - 1) * pitchOf() - dim.back - high * gap : -high * (dim.back + gap)) - 2 * dim.floor - gap * 0.6, front = -low * (dim.back + gap) + dim.deep + dim.window + gap * 0.6;
@@ -353,8 +354,8 @@ export function createView(container, { onSlider }) {
   function pullApart(amount) {
     apart = amount;
     if (!plan) return;
-    // Far enough that each board can be seen past the one in front of it.
-    gap = (amount * Math.max(110, Math.min(700, plan.width * 1.5)) * 2) / (range()[1] - range()[0] + 1);
+    // Far enough to look in between the boards. The square leaves room for small steps at the start.
+    gap = (amount ** 2 * Math.max(110, Math.min(700, plan.width * 1.5)) * 4) / (range()[1] - range()[0] + 1) ** 0.6;
     for (const p of parts) {
       // Handles stay with the deck in the middle.
       const level = p.handle ? range()[1] / 2 : 2 * p.deck + (p.mover || p.kind === 'writer' ? 0.5 : p.layer ?? 0);
@@ -374,16 +375,16 @@ export function createView(container, { onSlider }) {
     request();
   }
 
-  /** 0 is solid. At 1 the boards are almost glass; the more layers there are, the fainter each one gets. */
+  /** 0 is solid. At 1 little more than the outlines is left; the more layers there are, the fainter each one gets. */
   function fade(amount) {
     faded = amount;
     if (!plan) return;
-    const layers = range()[1] - range()[0] + 1, board = Math.max(0.03, 1 - 0.6 ** (1 / layers)) ** amount, rest = Math.sqrt(board), glass = amount > 0, lit = new Set(hits.flat());
+    const layers = range()[1] - range()[0] + 1, board = (Math.max(0.03, 1 - 0.6 ** (1 / layers)) / 10) ** amount, rest = Math.sqrt(board), edge = rest / Math.max(1, layers / 6) ** amount, glass = amount > 0, lit = new Set(hits.flat());
     for (const p of parts) if (p.kind !== 'cover') p.group.traverse((o) => {
       if (!o.material || lit.has(o)) return;
       const { material } = o;
       material.userData.solid ??= material.opacity;
-      material.opacity = material.userData.solid * (o === p.mesh && p.kind === 'board' ? board : rest);
+      material.opacity = material.userData.solid * (o.isLineSegments ? edge : o === p.mesh && p.kind === 'board' ? board : rest);
       if (o.isLineSegments) return;
       if (material.transparent !== glass) Object.assign(material, { transparent: glass, depthWrite: !glass, needsUpdate: true });
     });
@@ -415,7 +416,10 @@ export function createView(container, { onSlider }) {
     renderer.setSize(w, h);
     const changed = Math.abs(camera.aspect - w / h) > 0.01;
     camera.aspect = w / h; camera.updateProjectionMatrix();
-    if (changed && plan && !follow) look(); else request();
+    // Someone who has turned or zoomed the machine keeps that view.
+    if (changed && plan && !follow && !turned) look();
+    // Draw at once: a new size empties the canvas, which would flicker.
+    controls.update(); sizeMarbles(); renderer.render(scene, camera);
   }).observe(container);
 
   return {

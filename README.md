@@ -1,5 +1,7 @@
 # Marble Compiler
 
+![A program that checks brackets on the left, and the marble machine it became on the right, pulled apart into its layers](docs/screenshot.webp)
+
 This turns small programs into marble runs you can 3D print. You set the inputs with
 sliders, drop a marble, and it lands on the answer.
 
@@ -126,7 +128,7 @@ Since that is work, it has to be less than half the size: here 53 L instead of 6
 
 ## Speed
 
-**Make it fast** looks for the shortest fall instead of the smallest machine. Shorter machines
+**Optimize for speed** looks for the shortest fall instead of the smallest machine. Shorter machines
 are usually faster, but slopes slow a marble down, and every switch and rod costs time. The
 estimate is within about 10% of the simulation.
 

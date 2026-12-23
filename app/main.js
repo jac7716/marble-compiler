@@ -547,6 +547,25 @@ for (const id of ['cube', 'fast', 'memory', 'clear']) {
     build(undefined, id === 'clear' && !worker && built?.source === $('source').value ? built.designs : undefined);
   });
 }
+
+// The left sidebar can be dragged wider. The style sheet keeps it from covering the machine.
+const NARROWEST = 260;
+function widen(width) {
+  const { style } = document.documentElement, pane = document.querySelector('.code');
+  if (width) style.setProperty('--left', `${Math.max(NARROWEST, Math.round(width))}px`); else style.removeProperty('--left');
+  $('grip').setAttribute('aria-valuenow', Math.round(pane.offsetWidth));
+  return width && pane.offsetWidth;
+}
+const keepWidth = (width) => { saved.left = widen(width); save(); };
+widen(saved.left);
+$('grip').addEventListener('pointerdown', (event) => { if (event.button) return; event.preventDefault(); $('grip').setPointerCapture(event.pointerId); $('grip').classList.add('held'); });
+$('grip').addEventListener('pointermove', (event) => { if ($('grip').classList.contains('held')) widen(event.clientX); });
+$('grip').addEventListener('lostpointercapture', () => { $('grip').classList.remove('held'); keepWidth(document.querySelector('.code').offsetWidth); });
+$('grip').addEventListener('dblclick', () => keepWidth());
+$('grip').addEventListener('keydown', ({ key }) => {
+  const step = { ArrowLeft: -20, ArrowRight: 20 }[key];
+  if (step) keepWidth(document.querySelector('.code').offsetWidth + step);
+});
 $('drop').addEventListener('click', drop);
 $('stress').addEventListener('click', stress);
 $('download').addEventListener('click', download);
