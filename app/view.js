@@ -5,6 +5,9 @@ import {
   PerspectiveCamera, Quaternion, Raycaster, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { pose, knobStart, KNOB, KNOB_FRONT, HANDLE } from '../src/machine.js';
 import { deckDepth } from '../src/layout.js';
 import { binText, knobText, writerText } from '../src/geometry.js';
@@ -15,7 +18,9 @@ const COLORS = { track: '#dfe9f7', depth: '#f28c1b', side: '#f6cf3a', rod: '#4fb
 // One colour for each marble. The first is the usual one.
 const MARBLES = ['#d81b60', '#1e88e5', '#ffb300', '#43a047', '#8e24aa', '#fb6a00', '#00acc1', '#6d4c41', '#c0ca33', '#3949ab', '#ec407a', '#26a69a', '#7e57c2', '#ef5350', '#9e9d24', '#546e7a', '#880e4f', '#0d47a1', '#ff8f00', '#1b5e20', '#ba68c8', '#ffab91', '#80deea', '#3e2723', '#aed581', '#90a4ae'];
 const LEAN = (20 * Math.PI) / 180;
-const MAX_DOTS = 4000, DOT_GAP = 3;
+const MAX_DOTS = 12000, DOT_GAP = 3;
+// Highlighted marbles never look smaller than this, in pixels, however far away they are.
+const SEEN = 8, RIM = 2.5;
 const DIRECTIONS = { front: [0, 0.05, 1], angle: [0.5, 0.05, 1], back: [-0.5, 0.05, -1] };
 const calm = matchMedia('(prefers-reduced-motion: reduce)');
 
@@ -99,13 +104,24 @@ export function createView(container, { onSlider }) {
   const controls = new OrbitControls(camera, canvas);
   controls.zoomToCursor = true; controls.maxDistance = 30000; controls.minDistance = 60;
 
+  // Highlighted marbles are drawn on top of everything, with a white rim.
+  let bold = false;
+  function dress({ userData: { solid, ghost, rim } }) {
+    ghost.visible = !bold; rim.visible = bold; solid.renderOrder = bold ? 8 : 0;
+    Object.assign(solid.material, { transparent: bold, depthTest: !bold, depthWrite: !bold, needsUpdate: true });
+  }
+
   // The marble, and a ghost of it for when a board hides it.
   const sphere = new SphereGeometry(1, 40, 24), marbles = [];
   const marbleAt = (i) => {
     if (!marbles[i]) {
       const color = MARBLES[i % MARBLES.length], ball = new Group(), ghost = new Mesh(sphere, new MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthFunc: GreaterDepth, depthWrite: false }));
       ghost.renderOrder = 3;
-      ball.add(new Mesh(sphere, new MeshStandardMaterial({ map: marbleTexture(color), roughness: 0.25 })), ghost);
+      const rim = new Mesh(sphere, new MeshBasicMaterial({ color: '#ffffff', transparent: true, depthTest: false, depthWrite: false })), solid = new Mesh(sphere, new MeshStandardMaterial({ map: marbleTexture(color), roughness: 0.25 }));
+      rim.renderOrder = 7;
+      ball.add(solid, ghost, rim);
+      Object.assign(ball.userData, { solid, ghost, rim, radius: 1 });
+      dress(ball);
       ball.visible = false;
       root.add(ball);
       marbles[i] = ball;
@@ -114,8 +130,15 @@ export function createView(container, { onSlider }) {
   };
   const dots = new InstancedMesh(new SphereGeometry(1.5, 8, 6), new MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, depthTest: false, depthWrite: false }), MAX_DOTS);
   dots.frustumCulled = false; dots.renderOrder = 2;
+  // The highlighted trail: a line that is equally thick from any distance, on a wider white one.
+  const path = new Float32Array(6 * MAX_DOTS), pathColors = new Float32Array(6 * MAX_DOTS), pathShape = new LineSegmentsGeometry().setPositions(path).setColors(pathColors);
+  const ribbons = [new LineMaterial({ color: '#ffffff', linewidth: 7 }), new LineMaterial({ vertexColors: true, linewidth: 4 })].map((material, i) => {
+    const line = new LineSegments2(pathShape, Object.assign(material, { transparent: true, depthTest: false, depthWrite: false }));
+    line.frustumCulled = false; line.renderOrder = 5 + i; line.visible = false; line.raycast = () => {};
+    return line;
+  });
 
-  let machine = null, plan = null, parts = [], rods = [], bars = [], hits = [], trail = [], spots = [], apart = 0, gap = 0, follow = null, pending = false, lastFrame = 0;
+  let machine = null, plan = null, parts = [], rods = [], bars = [], hits = [], trail = [], spots = [], dotGap = DOT_GAP, faded = 0, apart = 0, gap = 0, follow = null, pending = false, lastFrame = 0;
 
   // Where a point at depth z goes when the boards are pulled apart.
   const range = () => (machine.plans.length > 1 ? [0, 2 * machine.plans.length - 1] : [plan.low ?? 0, plan.high ?? 1]);
@@ -155,10 +178,20 @@ export function createView(container, { onSlider }) {
       camera.position.copy(controls.target).add(offset);
     }
     controls.update();
+    sizeMarbles();
     renderer.render(scene, camera);
     if (moving) request();
   }
   controls.addEventListener('change', request);
+
+  /** Highlighted marbles grow when they are far away, so they can still be seen. */
+  function sizeMarbles() {
+    const ahead = camera.getWorldDirection(new Vector3()), pixel = (2 * Math.tan((camera.fov * Math.PI) / 360)) / (container.clientHeight || 1);
+    for (const ball of marbles) if (ball?.visible) {
+      const { radius, rim } = ball.userData, scale = pixel * Math.max(1, root.localToWorld(ball.position.clone()).sub(camera.position).dot(ahead)), size = bold ? Math.max(radius, SEEN * scale) : radius;
+      ball.scale.setScalar(size); rim.scale.setScalar(1 + (RIM * scale) / size);
+    }
+  }
 
   /** Move the camera so the whole machine is in view, from a named direction. */
   function look(direction = 'angle') {
@@ -254,9 +287,14 @@ export function createView(container, { onSlider }) {
       boardOf(deck, bin.layer ?? 1).add(hit);
       return hit;
     }));
-    root.add(dots);
+    root.add(dots, ...ribbons);
+    // Thinner trails if there are many of them.
+    const many = machine.marbles.length > 8;
+    ribbons[0].material.linewidth = many ? 4.5 : 7; ribbons[1].material.linewidth = many ? 2.5 : 4;
+    // Spread the dots out if all the marbles together have a long way to go.
+    dotGap = Math.max(DOT_GAP, (1.5 * machine.marbles.length * machine.height) / MAX_DOTS);
     canvas.setAttribute('aria-label', `3D marble machine with ${range()[1] - range()[0] + 1} layers of tracks, ${machine.marbles.length} marble${machine.marbles.length > 1 ? 's' : ''} and ${machine.plans.reduce((n, p) => n + p.bins.length, 0)} bins`);
-    clear(); pullApart(apart); look();
+    clear(); pullApart(apart); fade(faded); look();
   }
 
   function setBits(bits, jump = false) {
@@ -268,14 +306,22 @@ export function createView(container, { onSlider }) {
   }
 
   function clear() {
-    spots = []; trail = []; dots.count = 0; follow = null;
+    spots = []; trail = []; dots.count = 0; pathShape.instanceCount = 0; follow = null;
     marbles.forEach((m) => { m.visible = false; });
     hits.flat().forEach((h) => { h.visible = false; });
     request();
   }
 
   const at = new Vector3(), matrix = new Matrix4();
-  const putDot = (i) => { place(at, trail[i]); dots.setMatrixAt(i, matrix.makeTranslation(at)); };
+  /** Put a dot in its place, and the line to it from the one before. */
+  const putDot = (i) => {
+    place(at, trail[i]); dots.setMatrixAt(i, matrix.makeTranslation(at)); at.toArray(path, 6 * i + 3);
+    place(at, trail[i].from ?? trail[i]).toArray(path, 6 * i);
+  };
+  const drawTrail = () => {
+    dots.count = pathShape.instanceCount = trail.length;
+    dots.instanceMatrix.needsUpdate = true; pathShape.attributes.instanceStart.data.needsUpdate = true;
+  };
 
   /** Show the marbles and rods where the simulation has them. */
   function showMarbles(runs) {
@@ -289,15 +335,16 @@ export function createView(container, { onSlider }) {
     const { deck } = machine.marbles[i], last = spots[i]?.dot, marble = marbleAt(i), spot = [m.x, m.y, m.z, deck];
     spot.dot = last; spots[i] = spot;
     for (const b of m.rods) for (const p of rods) if (p.writer === b.writer) p.pivot.rotation.x = b.angle;
-    if (trail.length < MAX_DOTS && (!last || Math.hypot(last[0] - m.x, last[1] - m.y, last[2] - m.z) > DOT_GAP)) {
-      spot.dot = spot;
+    if (trail.length < MAX_DOTS && (!last || Math.hypot(last[0] - m.x, last[1] - m.y, last[2] - m.z) > dotGap)) {
+      spot.dot = spot; spot.from = last;
       trail.push(spot); putDot(trail.length - 1);
       dots.setColorAt(trail.length - 1, dotColor.set(MARBLES[i % MARBLES.length]));
-      dots.count = trail.length; dots.instanceMatrix.needsUpdate = true; dots.instanceColor.needsUpdate = true;
+      for (const k of [0, 3]) dotColor.toArray(pathColors, 6 * (trail.length - 1) + k);
+      drawTrail(); dots.instanceColor.needsUpdate = true; pathShape.attributes.instanceColorStart.data.needsUpdate = true;
     }
     marble.visible = true;
     place(marble.position, spot);
-    marble.scale.setScalar(m.radius);
+    marble.userData.radius = m.radius;
     // The simulation's y points down, which mirrors the direction of spin.
     marble.quaternion.copy(new Quaternion(-m.turn[0], m.turn[1], -m.turn[2], m.turn[3]).normalize());
   }
@@ -314,8 +361,32 @@ export function createView(container, { onSlider }) {
       if (p.mover) { p.baseZ = p.z - gap * level; putBar(p); } else p.group.position.set(0, p.y, p.z - gap * level + (p.kind === 'cover' ? (p.back ? -0.6 : 0.6) * gap : 0));
     }
     trail.forEach((_, i) => putDot(i));
-    dots.instanceMatrix.needsUpdate = true;
+    drawTrail();
     spots.forEach((s, i) => place(marbles[i].position, s));
+    request();
+  }
+
+  /** Draw the marbles and their trails on top of everything, and large enough to see from far away. */
+  function highlightMarbles(on) {
+    bold = on;
+    marbles.forEach(dress);
+    dots.visible = !on; for (const line of ribbons) line.visible = on;
+    request();
+  }
+
+  /** 0 is solid. At 1 the boards are almost glass; the more layers there are, the fainter each one gets. */
+  function fade(amount) {
+    faded = amount;
+    if (!plan) return;
+    const layers = range()[1] - range()[0] + 1, board = Math.max(0.03, 1 - 0.6 ** (1 / layers)) ** amount, rest = Math.sqrt(board), glass = amount > 0, lit = new Set(hits.flat());
+    for (const p of parts) if (p.kind !== 'cover') p.group.traverse((o) => {
+      if (!o.material || lit.has(o)) return;
+      const { material } = o;
+      material.userData.solid ??= material.opacity;
+      material.opacity = material.userData.solid * (o === p.mesh && p.kind === 'board' ? board : rest);
+      if (o.isLineSegments) return;
+      if (material.transparent !== glass) Object.assign(material, { transparent: glass, depthWrite: !glass, needsUpdate: true });
+    });
     request();
   }
 
@@ -325,7 +396,7 @@ export function createView(container, { onSlider }) {
     const box = canvas.getBoundingClientRect();
     pointer.set(((event.clientX - box.left) / box.width) * 2 - 1, 1 - ((event.clientY - box.top) / box.height) * 2);
     ray.setFromCamera(pointer, camera);
-    const [first] = ray.intersectObjects(parts.filter((p) => p.kind !== 'cover').map((p) => p.mesh), false);
+    const [first] = ray.intersectObjects(parts.filter((p) => p.kind !== 'cover' && !(faded && p.kind === 'board')).map((p) => p.mesh), false);
     return first?.object.userData.variable;
   };
   let pressed = null;
@@ -348,7 +419,7 @@ export function createView(container, { onSlider }) {
   }).observe(container);
 
   return {
-    setMachine, setBits, clear, showMarbles, pullApart, look, colorOf: (i) => MARBLES[i % MARBLES.length],
+    setMachine, setBits, clear, showMarbles, pullApart, fade, highlightMarbles, look, colorOf: (i) => MARBLES[i % MARBLES.length],
     highlight: (deck, i) => { hits[deck][i].visible = true; request(); },
     follow: () => {
       const xs = machine.plans.flatMap((p) => p.starts), across = Math.max(...xs) - Math.min(...xs);

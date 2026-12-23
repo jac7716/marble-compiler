@@ -97,7 +97,7 @@ code { font: 13px/1.4 var(--code); }
 #board canvas { display: block; } #board p { margin: 0; padding: 24px; }
 #board.stale { opacity: .4; }
 #answer, #busy { position: absolute; top: 12px; left: 12px; max-width: min(560px, calc(100% - 24px)); max-height: 45%; overflow: auto; margin: 0; padding: 7px 12px; border: 1px solid var(--field); border-radius: 3px; background: var(--pane); font: 600 18px/1.35 var(--label); }
-#answer:empty, #busy:empty { display: none; } #busy { font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+#answer:empty, #busy:empty, .window:has(#busy:not(:empty)) #answer { display: none; } #busy { font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
 .said { display: flex; flex-wrap: wrap; gap: 2px 14px; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; font-variant-numeric: tabular-nums; } .said .blank { color: var(--soft); }
 .dot { display: inline-block; width: 10px; height: 10px; margin-right: 5px; border-radius: 50%; }
 .how { display: block; font: 14px/1.5 "Segoe UI", system-ui, sans-serif; color: var(--soft); }

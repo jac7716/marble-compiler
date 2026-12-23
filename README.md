@@ -139,6 +139,7 @@ estimate is within about 10% of the simulation.
 ## How far it goes
 
 These are in the **Showcase** menu. They are for the simulation, not for a printer.
+To see what happens inside, turn on **Highlight the marbles** and drag **Fade layers**.
 
 | Program | Sliders | Machine |
 | --- | --- | --- |

@@ -131,6 +131,7 @@ function showStep(step, jump) {
   $('follow').checked = machine.height > TALL;
   $('answer').className = machine.marbles.length > 1 ? 'many' : '';
   $('followtext').textContent = machine.marbles.length > 1 ? 'Follow the marbles' : 'Follow the marble';
+  $('boldtext').textContent = machine.marbles.length > 1 ? 'Highlight the marbles' : 'Highlight the marble';
   $('drop').textContent = all.chain ? 'Run the chain' : machine.marbles.length > 1 ? `Drop ${machine.marbles.length} marbles` : 'Drop marble';
   view?.setMachine(machine);
   drawFacts(); drawTable(); setBits(bits, true);
@@ -550,11 +551,15 @@ $('drop').addEventListener('click', drop);
 $('stress').addEventListener('click', stress);
 $('download').addEventListener('click', download);
 $('apart').addEventListener('input', () => view?.pullApart(Number($('apart').value)));
+$('fade').addEventListener('input', () => view?.fade(Number($('fade').value)));
+$('bold').checked = saved.bold ?? false;
+$('bold').addEventListener('change', () => { saved.bold = $('bold').checked; save(); view?.highlightMarbles(saved.bold); });
 $('apart').addEventListener('change', () => { if (!run) view?.look(); });
 for (const button of document.querySelectorAll('[data-look]')) button.addEventListener('click', () => view?.look(button.dataset.look));
 
 try {
   view = createView($('board'), { onSlider: flip });
+  view.highlightMarbles($('bold').checked);
 } catch {
   $('board').replaceChildren(el('p', { textContent: 'There is no 3D view because WebGL is off in this browser. The rest of the page still works.' }));
 }
