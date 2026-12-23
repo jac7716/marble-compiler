@@ -1,0 +1,5 @@
+# 32 input bits: over four billion different inputs.
+machine bigger
+input a: 16
+input b: 16
+output if a > b then "A" else if a < b then "B" else "TIE"

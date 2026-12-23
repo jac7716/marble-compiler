@@ -1,15 +1,19 @@
 // The 3D view. It draws the very triangles the marble collides with.
 import {
-  AmbientLight, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, EdgesGeometry, GreaterDepth, Group,
+  AmbientLight, Box3, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight, EdgesGeometry, GreaterDepth, Group,
   HemisphereLight, InstancedMesh, LineBasicMaterial, LineSegments, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   PerspectiveCamera, Quaternion, Raycaster, Scene, SphereGeometry, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { pose, knobStart, KNOB } from '../src/machine.js';
-import { BACK } from '../src/diagram.js';
+import { pose, knobStart, KNOB, KNOB_FRONT, HANDLE } from '../src/machine.js';
+import { deckDepth } from '../src/layout.js';
 import { binText, knobText } from '../src/geometry.js';
 
-const COLORS = { boards: ['#1f5fbf', '#2f7f93'], track: '#dfe9f7', depth: '#f28c1b', side: '#f6cf3a', rod: '#4fb36a', cover: '#dfeaf5', text: '#ffffff', knobText: '#3b1f00', hit: '#ffd54a', marble: '#d81b60' };
+// Boards from the frontmost possible layer, -3, to the rearmost, 4.
+const BOARDS = ['#7d6fd0', '#5f68cc', '#3f64c8', '#1f5fbf', '#2f7f93', '#338f8a', '#4a9c92', '#64a99c'];
+const COLORS = { track: '#dfe9f7', depth: '#f28c1b', side: '#f6cf3a', rod: '#4fb36a', fan: '#b58cf0', cover: '#dfeaf5', text: '#ffffff', knobText: '#3b1f00', hit: '#ffd54a', wheel: '#e5533d' };
+// One colour for each marble. The first is the usual one.
+const MARBLES = ['#d81b60', '#1e88e5', '#ffb300', '#43a047', '#8e24aa', '#fb6a00', '#00acc1', '#6d4c41', '#c0ca33', '#3949ab', '#ec407a', '#26a69a', '#7e57c2', '#ef5350', '#9e9d24', '#546e7a', '#880e4f', '#0d47a1', '#ff8f00', '#1b5e20', '#ba68c8', '#ffab91', '#80deea', '#3e2723', '#aed581', '#90a4ae'];
 const LEAN = (20 * Math.PI) / 180;
 const MAX_DOTS = 4000, DOT_GAP = 3;
 const DIRECTIONS = { front: [0, 0.05, 1], angle: [0.5, 0.05, 1], back: [-0.5, 0.05, -1] };
@@ -49,10 +53,10 @@ function rectangles(rects, z, height, color) {
   return new Mesh(geometry, new MeshBasicMaterial({ color }));
 }
 
-function marbleTexture() {
+function marbleTexture(color) {
   const canvas = Object.assign(document.createElement('canvas'), { width: 256, height: 128 }), c = canvas.getContext('2d');
-  c.fillStyle = COLORS.marble; c.fillRect(0, 0, 256, 128);
-  c.lineWidth = 15; c.strokeStyle = '#ffd3e2';
+  c.fillStyle = color; c.fillRect(0, 0, 256, 128);
+  c.lineWidth = 15; c.strokeStyle = 'rgba(255, 255, 255, 0.8)';
   for (const shift of [-128, 0, 128, 256]) { c.beginPath(); c.moveTo(shift, 128); c.bezierCurveTo(shift + 90, 90, shift - 20, 40, shift + 70, 0); c.stroke(); }
   return Object.assign(new CanvasTexture(canvas), { colorSpace: SRGBColorSpace });
 }
@@ -74,24 +78,37 @@ export function createView(container, { onSlider }) {
   controls.zoomToCursor = true; controls.maxDistance = 30000; controls.minDistance = 60;
 
   // The marble, and a ghost of it for when a board hides it.
-  const sphere = new SphereGeometry(1, 40, 24), map = marbleTexture();
-  const marble = new Group(), ghost = new Mesh(sphere, new MeshBasicMaterial({ color: COLORS.marble, transparent: true, opacity: 0.45, depthFunc: GreaterDepth, depthWrite: false }));
-  ghost.renderOrder = 3;
-  marble.add(new Mesh(sphere, new MeshStandardMaterial({ map, roughness: 0.25 })), ghost);
-  const dots = new InstancedMesh(new SphereGeometry(1.5, 8, 6), new MeshBasicMaterial({ color: COLORS.marble, transparent: true, opacity: 0.75, depthTest: false, depthWrite: false }), MAX_DOTS);
+  const sphere = new SphereGeometry(1, 40, 24), marbles = [];
+  const marbleAt = (i) => {
+    if (!marbles[i]) {
+      const color = MARBLES[i % MARBLES.length], ball = new Group(), ghost = new Mesh(sphere, new MeshBasicMaterial({ color, transparent: true, opacity: 0.45, depthFunc: GreaterDepth, depthWrite: false }));
+      ghost.renderOrder = 3;
+      ball.add(new Mesh(sphere, new MeshStandardMaterial({ map: marbleTexture(color), roughness: 0.25 })), ghost);
+      ball.visible = false;
+      root.add(ball);
+      marbles[i] = ball;
+    }
+    return marbles[i];
+  };
+  const dots = new InstancedMesh(new SphereGeometry(1.5, 8, 6), new MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.75, depthTest: false, depthWrite: false }), MAX_DOTS);
   dots.frustumCulled = false; dots.renderOrder = 2;
 
-  let plan = null, parts = [], bars = [], hits = [], trail = [], spot = null, apart = 0, gap = 0, follow = null, pending = false, lastFrame = 0;
+  let machine = null, plan = null, parts = [], wheels = [], bars = [], hits = [], trail = [], spots = [], apart = 0, gap = 0, follow = null, pending = false, lastFrame = 0;
 
   // Where a point at depth z goes when the boards are pulled apart.
-  const spread = (z) => -gap * Math.max(0, Math.min(1, (plan.dim.r - z) / plan.dim.back));
-  const place = (target, [x, y, z]) => target.set(x, plan.height - y, z + spread(z));
+  const range = () => (machine.plans.length > 1 ? [0, 2 * machine.plans.length - 1] : [plan.low ?? 0, plan.high ?? 1]);
+  const pitchOf = () => deckDepth(plan.dim);
+  /** `spot` is a place in the simulation of one deck: x, y, z, deck. */
+  const place = (target, [x, y, z, deck]) => {
+    const [low, high] = machine.plans.length > 1 ? [0, 1] : range(), level = Math.max(low, Math.min(high, (plan.dim.r - z) / plan.dim.back));
+    return target.set(x, machine.height - y, z - deck * pitchOf() - gap * (2 * deck + level));
+  };
 
   /** Slide or turn a part to where it should be: `way` 0 is bit 0, 1 is bit 1. */
-  function putBar({ group, mover, way, baseZ }) {
+  function putBar({ group, mover, way, baseZ, y: baseY = 0 }) {
     const p = pose(mover, 0, plan.dim), q = pose(mover, 1, plan.dim), angle = p.angle + way * (q.angle - p.angle), y = plan.height - (mover.axis ?? 0), z = -plan.dim.mid / 2;
     group.rotation.x = angle;
-    group.position.set(p.x + way * (q.x - p.x), y - y * Math.cos(angle) + z * Math.sin(angle), baseZ + z - y * Math.sin(angle) - z * Math.cos(angle));
+    group.position.set(p.x + way * (q.x - p.x), baseY + y - y * Math.cos(angle) + z * Math.sin(angle), baseZ + z - y * Math.sin(angle) - z * Math.cos(angle));
   }
 
   const request = () => { if (!pending) { pending = true; requestAnimationFrame(frame); } };
@@ -106,8 +123,10 @@ export function createView(container, { onSlider }) {
       else { b.way += left * (1 - Math.exp(-dt * 18)); moving = true; }
       putBar(b);
     }
-    if (follow && spot) {
-      const goal = root.localToWorld(place(new Vector3(), spot)), ease = 1 - Math.exp(-dt * 9);
+    if (follow && spots.length) {
+      // The middle of all marbles that are still going.
+      const box = new Box3().setFromPoints((follow.going?.length ? follow.going : spots.map((_, i) => i)).map((i) => place(new Vector3(), spots[i])));
+      const goal = root.localToWorld(box.getCenter(new Vector3())), ease = 1 - Math.exp(-dt * 9);
       const offset = camera.position.clone().sub(controls.target);
       if (follow.zoom > 0) { follow.zoom -= dt; offset.setLength(offset.length() + (follow.distance - offset.length()) * ease); }
       controls.target.lerp(goal, ease);
@@ -123,9 +142,9 @@ export function createView(container, { onSlider }) {
   function look(direction = 'angle') {
     if (!plan) return;
     follow = null;
-    const { width, height, dim, pitch } = plan, left = -pitch - dim.stop, right = width + pitch + dim.stop + KNOB;
+    const { dim, pitch } = plan, { width, height } = machine, left = -pitch - dim.stop, right = width + pitch + dim.stop + KNOB;
     root.updateMatrixWorld();
-    const back = -dim.back - dim.floor - gap, front = dim.deep + dim.window + gap * 0.6;
+    const [low, high] = range(), back = (machine.plans.length > 1 ? -(machine.plans.length - 1) * pitchOf() - dim.back - high * gap : -high * (dim.back + gap)) - 2 * dim.floor - gap * 0.6, front = -low * (dim.back + gap) + dim.deep + dim.window + gap * 0.6;
     const corners = [left, right].flatMap((x) => [0, height].flatMap((y) => [back, front].map((z) => root.localToWorld(new Vector3(x, y, z)))));
     const center = root.localToWorld(new Vector3((left + right) / 2, height / 2, (back + front) / 2));
     const out = new Vector3(...DIRECTIONS[direction]).normalize(), side = new Vector3(0, 1, 0).cross(out).normalize(), up = out.clone().cross(side);
@@ -143,46 +162,55 @@ export function createView(container, { onSlider }) {
     root.remove(object);
   }
 
-  function setMachine(machine) {
+  function setMachine(next) {
     parts.forEach((p) => dispose(p.group));
-    ({ plan } = machine);
+    machine = next; ({ plan } = machine);
     const { dim } = plan, track = new Color(COLORS.track), h = dim.track / 2;
     // Is a point on the floor of a track, rather than in a hollow beside one?
-    const lines = [0, 1].map((layer) => [
+    const lines = (plan, layer) => [
       ...plan.tracks.filter((t) => t.layer === layer).flatMap(({ points }) => points.slice(1).map((p, i) => [...points[i], ...p])),
-      ...plan.bins.map((b) => [b.x, plan.binTop, b.x, plan.height - dim.label]), [plan.start, 0, plan.start, dim.funnel],
-    ]);
-    const onTrack = (layer, x, y) => lines[layer].some(([ax, ay, bx, by]) => {
+      ...(plan.trays ? plan.runs.filter((r) => r.layer === layer).map((r) => [r.x, r.y0, r.x, r.y1]) : plan.bins.map((b) => [b.x, plan.binTop, b.x, plan.height - dim.label])), ...plan.starts.map((x) => [x, 0, x, plan.funnel]),
+    ];
+    const onTrack = (list, x, y) => list.some(([ax, ay, bx, by]) => {
       if (y < ay - h || y > by + h) return false;
       const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
       return Math.hypot(x - ax - t * dx, y - ay - t * dy) < h + 0.1;
     });
     parts = machine.parts.map((part) => {
-      const group = new Group(), slider = plan.sliders[part.slider];
-      let material, geometry, edges, keep = () => true;
+      const plan = machine.plans[part.deck], group = new Group(), slider = plan.sliders[part.slider];
+      let pivot = null, material, geometry, edges, keep = () => true;
       if (part.kind === 'board') {
-        const base = new Color(COLORS.boards[part.layer]);
-        geometry = faceted(part, (nz, x, y) => (nz > 0.3 && onTrack(part.layer, x, plan.height - y) ? track : base));
+        const base = new Color(BOARDS[(part.layer + 3 + 2 * part.deck) % BOARDS.length]), list = lines(plan, part.layer), z0 = -part.layer * dim.back, foot = plan.trays ? plan.height - plan.trays[part.layer - plan.low].end : part.layer ? -100 : 0;
+        geometry = faceted(part, (nz, x, y) => (nz > 0.3 && onTrack(list, x, plan.height - y) ? track : base));
         material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }); edges = '#0c2a55';
-        if (part.layer !== BACK) keep = (x, y, z) => z < 0 || y < 1 || y > dim.label - 1;
+        keep = (x, y, z) => z < z0 || y - foot < 1 || y - foot > dim.label - 1;
       } else if (slider) {
-        const knob = knobStart(slider, plan) + 0.1;
+        const knob = part.handle ? 0 : plan.stacked ? Infinity : knobStart(slider, plan) + 0.1;
         geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS[part.kind], roughness: 0.6 }); edges = '#7a3f00';
-        const level = slider.kind === 'rod' ? 5.51 - dim.mid / 2 : 8.01;
+        const level = slider.kind === 'rod' ? 5.51 - dim.mid / 2 : KNOB_FRONT + (part.handle ? HANDLE - part.deck * pitchOf() : 0) + 0.01 + (slider.z ?? 0);
         keep = (x, y, z) => x < knob || (z < level && (slider.kind !== 'rod' || Math.abs(plan.height - y - slider.axis) < 5.51));
+      } else if (part.kind === 'wheel') {
+        geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS.wheel, roughness: 0.5 }); edges = '#6d1d10';
+        // Turns about its own axle.
+        const { x, y } = plan.wheels[part.wheel];
+        geometry.translate(-x, y - plan.height, 0);
+        pivot = new Group(); pivot.position.set(x, plan.height - y, 0);
       } else {
         geometry = faceted(part); material = new MeshStandardMaterial({ color: COLORS.cover, transparent: true, opacity: 0.16, roughness: 0.2, depthWrite: false }); edges = '#7f93a8';
       }
       const mesh = new Mesh(geometry, material);
       if (part.kind === 'cover') mesh.renderOrder = 4;
-      group.add(mesh, new LineSegments(outlines(geometry, keep), new LineBasicMaterial({ color: edges, transparent: true, opacity: 0.45 })));
+      (pivot ?? group).add(mesh, new LineSegments(outlines(geometry, keep), new LineBasicMaterial({ color: edges, transparent: true, opacity: 0.45 })));
+      if (pivot) group.add(pivot);
       root.add(group);
-      return { ...part, group, mesh };
+      return { ...part, group, mesh, pivot };
     });
+    wheels = parts.filter((p) => p.pivot);
     bars = parts.filter((p) => p.slider !== undefined).map((p) => {
-      const mover = plan.sliders[p.slider];
+      const plan = machine.plans[p.deck], mover = plan.sliders[p.slider];
       p.mesh.userData.variable = mover.variable;
-      for (const { rects, z, angle } of knobText(plan, p.slider, machine.variables)) {
+      if (!plan.stacked || p.handle) for (const { rects, z: local, angle } of knobText(plan, p.slider, machine.variables)) {
+        const z = local - (p.handle ? p.deck * pitchOf() : 0);
         const face = new Group();
         face.add(rectangles(rects, z + 0.04, plan.height, COLORS.knobText));
         if (angle) putBar({ group: face, mover, way: angle / (pose(mover, 1, dim).angle || 1), baseZ: 0 });
@@ -190,17 +218,18 @@ export function createView(container, { onSlider }) {
       }
       return Object.assign(p, { target: 0, way: 0, baseZ: 0, mover });
     });
-    const [front, rear] = [0, BACK].map((layer) => parts.find((p) => p.layer === layer).group);
-    hits = plan.bins.map((bin, i) => {
+    // The board an answer is on, which is the lowest one of its layer.
+    const boardOf = (deck, layer) => parts.filter((p) => p.kind === 'board' && p.deck === deck && p.layer === layer).at(-1).group;
+    hits = machine.plans.map((plan, deck) => plan.bins.map((bin, i) => {
       const text = binText(plan, i);
-      if (text.rects.length) front.add(rectangles(text.rects, text.z + 0.1, plan.height, COLORS.text));
-      const hit = rectangles([[bin.x - h, plan.binTop, bin.x + h, plan.binTop + dim.bin]], 0.1 - dim.back, plan.height, COLORS.hit);
+      if (text.rects.length) boardOf(deck, bin.layer ?? 0).add(rectangles(text.rects, text.z + 0.1, plan.height, COLORS.text));
+      const hit = rectangles([[bin.x - h, bin.top ?? plan.binTop, bin.x + h, (bin.top ?? plan.binTop) + dim.bin]], 0.1 + (bin.z ?? -dim.back), plan.height, COLORS.hit);
       hit.visible = false;
-      rear.add(hit);
+      boardOf(deck, bin.layer ?? 1).add(hit);
       return hit;
-    });
-    root.add(marble, dots);
-    canvas.setAttribute('aria-label', `3D marble machine with two layers of tracks, ${bars.length} sliders and rods, and ${plan.bins.length} bins`);
+    }));
+    root.add(dots);
+    canvas.setAttribute('aria-label', `3D marble machine with ${range()[1] - range()[0] + 1} layers of tracks, ${machine.marbles.length} marble${machine.marbles.length > 1 ? 's' : ''} and ${machine.plans.reduce((n, p) => n + p.bins.length, 0)} bins`);
     clear(); pullApart(apart); look();
   }
 
@@ -213,28 +242,38 @@ export function createView(container, { onSlider }) {
   }
 
   function clear() {
-    spot = null; trail = []; dots.count = 0; follow = null; marble.visible = false;
-    hits.forEach((h) => { h.visible = false; });
+    spots = []; trail = []; dots.count = 0; follow = null;
+    marbles.forEach((m) => { m.visible = false; });
+    hits.flat().forEach((h) => { h.visible = false; });
     request();
   }
 
   const at = new Vector3(), matrix = new Matrix4();
   const putDot = (i) => { place(at, trail[i]); dots.setMatrixAt(i, matrix.makeTranslation(at)); };
 
-  /** Show the marble where the simulation has it. */
-  function showMarble(m) {
-    spot = [m.x, m.y, m.z];
-    const last = trail.at(-1);
+  /** Show the marbles and wheels where the simulation has them. */
+  function showMarbles(runs) {
+    runs.forEach((m, i) => showMarble(m, i));
+    if (follow) { const going = runs.flatMap((m, i) => (m.done ? [] : [i])); if (going.length) follow.going = going; }
+    request();
+  }
+
+  const dotColor = new Color();
+  function showMarble(m, i) {
+    const { deck } = machine.marbles[i], last = spots[i]?.dot, marble = marbleAt(i), spot = [m.x, m.y, m.z, deck];
+    spot.dot = last; spots[i] = spot;
+    for (const w of m.wheels) for (const p of wheels) if (p.deck === deck && p.wheel === w.wheel) p.pivot.rotation.z = -w.angle;
     if (trail.length < MAX_DOTS && (!last || Math.hypot(last[0] - m.x, last[1] - m.y, last[2] - m.z) > DOT_GAP)) {
+      spot.dot = spot;
       trail.push(spot); putDot(trail.length - 1);
-      dots.count = trail.length; dots.instanceMatrix.needsUpdate = true;
+      dots.setColorAt(trail.length - 1, dotColor.set(MARBLES[i % MARBLES.length]));
+      dots.count = trail.length; dots.instanceMatrix.needsUpdate = true; dots.instanceColor.needsUpdate = true;
     }
     marble.visible = true;
     place(marble.position, spot);
     marble.scale.setScalar(m.radius);
     // The simulation's y points down, which mirrors the direction of spin.
     marble.quaternion.copy(new Quaternion(-m.turn[0], m.turn[1], -m.turn[2], m.turn[3]).normalize());
-    request();
   }
 
   /** 0 is assembled, 1 is fully apart. */
@@ -242,13 +281,15 @@ export function createView(container, { onSlider }) {
     apart = amount;
     if (!plan) return;
     // Far enough that each board can be seen past the one in front of it.
-    gap = amount * Math.max(110, Math.min(700, plan.width * 1.5));
+    gap = (amount * Math.max(110, Math.min(700, plan.width * 1.5)) * 2) / (range()[1] - range()[0] + 1);
     for (const p of parts) {
-      if (p.mover) { p.baseZ = -gap * 0.5; putBar(p); } else p.group.position.z = p.layer === BACK ? -gap : p.kind === 'cover' ? gap * 0.6 : 0;
+      // Handles stay with the deck in the middle.
+      const level = p.handle ? range()[1] / 2 : 2 * p.deck + (p.mover ? 0.5 : p.layer ?? 0);
+      if (p.mover) { p.baseZ = p.z - gap * level; putBar(p); } else p.group.position.set(0, p.y, p.z - gap * level + (p.kind === 'cover' ? (p.back ? -0.6 : 0.6) * gap : 0));
     }
     trail.forEach((_, i) => putDot(i));
     dots.instanceMatrix.needsUpdate = true;
-    if (spot) place(marble.position, spot);
+    spots.forEach((s, i) => place(marbles[i].position, s));
     request();
   }
 
@@ -281,8 +322,10 @@ export function createView(container, { onSlider }) {
   }).observe(container);
 
   return {
-    setMachine, setBits, clear, showMarble, pullApart, look,
-    highlight: (i) => { hits[i].visible = true; request(); },
-    follow: () => { follow = { distance: 30 * plan.dim.d * 1.9, zoom: 1.2 }; follow.distance = Math.min(follow.distance, camera.position.distanceTo(controls.target)); request(); },
+    setMachine, setBits, clear, showMarbles, pullApart, look, colorOf: (i) => MARBLES[i % MARBLES.length],
+    highlight: (deck, i) => { hits[deck][i].visible = true; request(); },
+    follow: () => {
+      const xs = machine.plans.flatMap((p) => p.starts), across = Math.max(...xs) - Math.min(...xs);
+      follow = { distance: 57 * plan.dim.d + 2.2 * across, zoom: 1.2 }; follow.distance = Math.min(follow.distance, camera.position.distanceTo(controls.target)); request(); },
   };
 }

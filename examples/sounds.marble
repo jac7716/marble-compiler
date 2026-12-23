@@ -1,0 +1,8 @@
+# Text in, text out. Try CAT, DOG, COW or PIG.
+machine sounds
+input word: text[3]
+if word == "CAT" { output "MEOW" }
+if word == "DOG" { output "WOOF" }
+if word == "COW" { output "MOO" }
+if word == "PIG" { output "OINK" }
+output "?"

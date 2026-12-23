@@ -1,17 +1,22 @@
-// 3D physics for one marble rolling through the machine.
+// 3D physics for marbles rolling through the machine.
 //
-// The marble is a solid sphere. It collides with the triangles of the real
-// parts, with bounce, friction and spin, while the machine leans back.
+// A marble is a solid sphere. It collides with the triangles of the real parts,
+// with bounce, friction and spin, while the machine leans back. Paddle wheels
+// turn when a marble pushes them, and push back.
+//
+// Marbles never share a track or a wheel, so each one is simulated on its own.
 // Positions are x right, y down, z towards the viewer, in mm and seconds.
 import { pose } from './machine.js';
 import { rng, coveringInputs } from './diagram.js';
+import { wheelOf } from './layout.js';
 
 const G = 9810;
 const STEP = 1 / 4000;
 const CELL = 6;
 const STILL = { x: 0 };
 
-export const DEFAULT_PHYSICS = { lean: 20, bounce: 0.4, friction: 0.3 };
+/** `inertia` is that of a wheel, for one unit of marble mass and a radius of 1. `drag` slows it down, in rad/s². */
+export const DEFAULT_PHYSICS = { lean: 20, bounce: 0.4, friction: 0.3, inertia: 0.08, drag: 25 };
 
 /** Triangles with a lazy grid: a cell lists what a marble centred in it could touch. */
 class Triangles {
@@ -38,7 +43,7 @@ class Triangles {
 
   near(x, y, z) {
     const i = Math.floor(x / CELL), j = Math.floor(y / CELL), k = Math.floor(z / CELL);
-    const key = ((i + 512) * 4096 + (j + 64)) * 256 + (k + 128);
+    const key = ((i + 65536) * 131072 + (j + 65536)) * 131072 + (k + 65536);
     let list = this.cells.get(key);
     if (!list) {
       const cx = (i + 0.5) * CELL, cy = (j + 0.5) * CELL, cz = (k + 0.5) * CELL, far = this.reach + CELL * 0.8661, d = this.data;
@@ -88,25 +93,30 @@ function closest(d, o, px, py, pz, out) {
   return put(out, d, o, vb * denom, vc * denom);
 }
 
-export function createWorld(plan, parts) {
+/** One world for each deck. */
+export const createWorld = ({ plans, parts }) => plans.map((plan, deck) => deckWorld(plan, parts.filter((p) => p.deck === deck && !p.handle)));
+
+function deckWorld(plan, parts) {
   const reach = plan.dim.r + 0.5;
   return {
     plan,
-    fixed: parts.filter((p) => p.kind === 'board').map((p) => new Triangles(p, plan.height, reach)),
+    fixed: parts.filter((p) => p.kind === 'board' || p.back).map((p) => new Triangles(p, plan.height, reach)),
     bars: parts.filter((p) => p.slider !== undefined).map((p) => {
       const slider = plan.sliders[p.slider];
       return { slider, index: p.slider, top: slider.top - reach, bottom: slider.bottom + reach, shape: new Triangles(p, plan.height, reach) };
     }),
+    wheels: parts.filter((p) => p.kind === 'wheel').map((p) => ({ ...plan.wheels[p.wheel], wheel: p.wheel, shape: new Triangles(p, plan.height, reach) })),
   };
 }
 
 /**
- * Start a run. bits[v] is the value of variable v. `nudges[k]` (mm) is how far
- * slider k is from where it should be. Call step() until `done`.
+ * Start one marble from way in `start` of a deck. bits[v] is the value of
+ * variable v. `nudges[k]` (mm) is how far slider k is from where it should be.
+ * Call step() until `done`.
  */
 export function createRun(world, bits, options = {}) {
-  const { plan } = world, { dim } = plan, r = options.radius ?? dim.r;
-  const { lean, bounce, friction } = { ...DEFAULT_PHYSICS, ...options.physics };
+  const { plan } = world, start = options.start ?? 0, { dim } = plan, r = options.radius ?? dim.r;
+  const { lean, bounce, friction, inertia, drag } = { ...DEFAULT_PHYSICS, ...options.physics };
   const down = G * Math.cos((lean * Math.PI) / 180), into = -G * Math.sin((lean * Math.PI) / 180);
   const bars = world.bars.map((b) => {
     const { x, angle } = pose(b.slider, bits[b.slider.variable], dim), nudge = options.nudges?.[b.index] ?? 0;
@@ -116,30 +126,40 @@ export function createRun(world, bits, options = {}) {
     const real = angle + (toBack ? -off : off);
     return { ...b, x, cos: Math.cos(real), sin: Math.sin(real), axisY: b.slider.axis, axisZ: -dim.mid / 2 };
   });
+  const turning = 1 / (inertia * wheelOf(dim).r ** 2), wheels = world.wheels.filter((w) => w.start === start)
+    .map((w) => ({ ...w, x: 0, cx: w.x, cy: w.y, angle: (options.wheel ?? 0.3) + 2 * w.wheel, speed: 0 }));
   const m = {
-    x: plan.start + (options.offset ?? 0), y: r * 0.2, z: r + 0.05, vx: options.vx ?? 0, vy: 0, vz: 0,
+    wheels, start, x: plan.starts[start] + (options.offset ?? 0), y: r * 0.2, z: r + 0.05, vx: options.vx ?? 0, vy: 0, vz: 0,
     wx: 0, wy: 0, wz: 0, time: 0, radius: r, done: false, bin: null, turn: [0, 0, 0, 1],
   };
+  const frontOf = (y) => { const t = plan.trays.find((x) => x.end > y) ?? plan.trays.at(-1); return dim.deep - t.layer * dim.back; };
   let deepest = 0, lastProgress = 0;
   const p = [0, 0, 0];
 
   // Push the marble out along (nx, ny, nz) and apply bounce and friction.
-  const hit = (nx, ny, nz, depth) => {
-    m.x += nx * depth; m.y += ny * depth; m.z += nz * depth;
-    const vn = m.vx * nx + m.vy * ny + m.vz * nz;
+  const hit = (nx, ny, nz, depth, wheel) => {
+    // Where the marble touches a wheel, seen from its axle, and how well a push there turns it.
+    const ax = wheel ? m.x - nx * r - wheel.cx : 0, ay = wheel ? m.y - ny * r - wheel.cy : 0, arm = ax * ny - ay * nx, give = wheel ? arm * arm * turning : 0;
+    const move = depth / (1 + give);
+    m.x += nx * move; m.y += ny * move; m.z += nz * move;
+    if (wheel) wheel.angle -= move * arm * turning;
+    const omega = wheel ? wheel.speed : 0, vn = m.vx * nx + m.vy * ny + m.vz * nz - omega * arm;
     if (vn >= 0) return;
     // Slow contacts do not bounce, otherwise a rolling marble would buzz.
-    const push = -(1 + (vn < -60 ? bounce : 0)) * vn;
+    const push = (-(1 + (vn < -60 ? bounce : 0)) * vn) / (1 + give);
     // Surface velocity at the contact point, including spin.
-    let sx = m.vx - vn * nx - r * (m.wy * nz - m.wz * ny);
-    let sy = m.vy - vn * ny - r * (m.wz * nx - m.wx * nz);
+    let sx = m.vx + omega * ay - vn * nx - r * (m.wy * nz - m.wz * ny);
+    let sy = m.vy - omega * ax - vn * ny - r * (m.wz * nx - m.wx * nz);
     let sz = m.vz - vn * nz - r * (m.wx * ny - m.wy * nx);
     const slip = Math.hypot(sx, sy, sz);
     m.vx += push * nx; m.vy += push * ny; m.vz += push * nz;
+    if (wheel) wheel.speed -= push * arm * turning;
     if (slip < 1e-9) return;
+    const across = wheel ? (ax * sy - ay * sx) / slip : 0;
     // A solid sphere starts rolling once 2/7 of the slip is cancelled;
     // friction may not be strong enough to do that at once.
-    const grip = -Math.min(2 / 7, (friction * push) / slip);
+    const grip = -Math.min(1 / (3.5 + across * across * turning), (friction * push) / slip);
+    if (wheel) wheel.speed -= grip * slip * across * turning;
     sx *= grip; sy *= grip; sz *= grip;
     m.vx += sx; m.vy += sy; m.vz += sz;
     const spin = -5 / (2 * r);
@@ -151,9 +171,10 @@ export function createRun(world, bits, options = {}) {
     m.vy += down * STEP; m.vz += into * STEP;
     m.x += m.vx * STEP; m.y += m.vy * STEP; m.z += m.vz * STEP;
     m.time += STEP;
+    for (const w of wheels) { w.angle += w.speed * STEP; w.speed -= Math.sign(w.speed) * Math.min(Math.abs(w.speed), drag * STEP); }
     for (let round = 0; round < 4; round++) {
       // Deal with the deepest contact first, then look again.
-      let deepestHit = 1e-7, nx = 0, ny = 0, nz = 0;
+      let deepestHit = 1e-7, nx = 0, ny = 0, nz = 0, turned = null;
       const scan = (shape, { x: shift, cos = 1, sin = 0, axisY = 0, axisZ = 0 }) => {
         // Look at the marble from the part's own position.
         const ry = m.y - axisY, rz = m.z - axisZ, x = m.x - shift, y = axisY + ry * cos - rz * sin, z = axisZ + ry * sin + rz * cos;
@@ -163,21 +184,35 @@ export function createRun(world, bits, options = {}) {
           if (Math.abs(plane) >= r - deepestHit) continue; // no deeper than what we have
           closest(d, o, x, y, z, p);
           const dx = x - p[0], dy = y - p[1], dz = z - p[2], dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-          if (r - dist > deepestHit && dist > 1e-9) { deepestHit = r - dist; nx = dx / dist; ny = (dy * cos + dz * sin) / dist; nz = (dz * cos - dy * sin) / dist; }
+          if (r - dist > deepestHit && dist > 1e-9) { deepestHit = r - dist; turned = null; nx = dx / dist; ny = (dy * cos + dz * sin) / dist; nz = (dz * cos - dy * sin) / dist; }
         }
       };
+      const scanWheel = (w) => {
+        // The same, for a part that turns about an axle pointing at the viewer.
+        const cos = Math.cos(w.angle), sin = Math.sin(w.angle), rx = m.x - w.cx, ry = m.y - w.cy, x = w.cx + rx * cos + ry * sin, y = w.cy - rx * sin + ry * cos, d = w.shape.data;
+        for (const o of w.shape.near(x, y, m.z)) {
+          closest(d, o, x, y, m.z, p);
+          const dx = x - p[0], dy = y - p[1], dz = m.z - p[2], dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (r - dist > deepestHit && dist > 1e-9) { deepestHit = r - dist; turned = w; nx = (dx * cos - dy * sin) / dist; ny = (dx * sin + dy * cos) / dist; nz = dz / dist; }
+        }
+      };
+      for (const w of wheels) if (Math.abs(m.y - w.cy) < 3 * r + 4) scanWheel(w);
       for (const s of world.fixed) scan(s, STILL);
       for (const b of bars) if (m.y > b.top && m.y < b.bottom) scan(b.shape, b);
-      if (m.z + r - dim.deep > deepestHit) { deepestHit = m.z + r - dim.deep; nx = 0; ny = 0; nz = -1; } // front window
+      // The window, or below a fan slider the one further out.
+      const glass = plan.trays && m.y > plan.fanTop - 14 ? frontOf(m.y) : dim.deep;
+      if (m.z + r - glass > deepestHit) { deepestHit = m.z + r - glass; nx = 0; ny = 0; nz = -1; turned = null; } // front window
       if (deepestHit <= 1e-7) break;
-      hit(nx, ny, nz, deepestHit);
+      hit(nx, ny, nz, deepestHit, turned);
     }
     const [a, b, c, w] = m.turn, h = STEP / 2;
     m.turn = [a + h * (m.wx * w + m.wy * c - m.wz * b), b + h * (m.wy * w + m.wz * a - m.wx * c), c + h * (m.wz * w + m.wx * b - m.wy * a), w - h * (m.wx * a + m.wy * b + m.wz * c)];
 
-    if (m.y > plan.binTop + r) {
+    const layer = plan.trays ? Math.max(plan.low, Math.min(plan.high, Math.round((r - m.z) / dim.back))) : 0;
+    if (m.y > (plan.trays ? plan.trays[layer - plan.low].top : plan.binTop) + r) {
       m.done = true;
-      m.bin = plan.bins.reduce((best, bin) => (Math.abs(bin.x - m.x) < Math.abs(best.x - m.x) ? bin : best));
+      const bins = plan.trays ? plan.bins.filter((b) => b.layer === layer) : plan.bins;
+      if (bins.length) m.bin = bins.reduce((best, bin) => (Math.abs(bin.x - m.x) < Math.abs(best.x - m.x) ? bin : best));
     } else {
       if (m.y > deepest + 1) { deepest = m.y; lastProgress = m.time; }
       if (m.time - lastProgress > 1) m.done = true; // stuck
@@ -186,10 +221,14 @@ export function createRun(world, bits, options = {}) {
   return m;
 }
 
-export function drop(world, bits, options) {
-  const m = createRun(world, bits, options);
-  while (!m.done) m.step();
-  return m;
+/** Start all marbles of a machine. `conditions[i]` are the options for marble i. */
+export const createRuns = (machine, world, bits, conditions = []) => machine.marbles.map(({ deck, start }, i) => createRun(world[deck], bits, { ...conditions[i], start }));
+
+/** Drop all marbles and wait until they are done. */
+export function drop(machine, world, bits, conditions) {
+  const runs = createRuns(machine, world, bits, conditions);
+  for (const m of runs) while (!m.done) m.step();
+  return runs;
 }
 
 /** Everything that varies between a careful print and a sloppy one. */
@@ -201,7 +240,9 @@ export function randomConditions(random, plan) {
     vx: between(-40, 40),
     radius: plan.dim.r + between(-0.2, 0.2),
     nudges: plan.sliders.map(() => between(-0.6, 0.6)),
-    physics: { lean: between(12, 30), bounce: between(0.2, 0.65), friction: between(0.1, 0.5) },
+    wheel: between(0, 2 * Math.PI),
+    // From a printed wheel and a steel ball to a solid one and a light marble.
+    physics: { lean: between(12, 30), bounce: between(0.2, 0.65), friction: between(0.1, 0.5), inertia: between(0.02, 0.2), drag: between(5, 80) },
   };
 }
 
@@ -213,22 +254,23 @@ export function testInputs({ diagram, variables }, limit = 256) {
 }
 
 /**
- * Drop marbles under varied conditions and compare where they land with what
- * the program says. Yields after every drop.
+ * Drop marbles under varied conditions and compare what they say with what the
+ * program says. Yields after every drop. One drop is all marbles of a machine.
  */
-export function* stressTest(machine, { perInput = 20, seed = 7, inputs = testInputs(machine), world = createWorld(machine.plan, machine.parts) } = {}) {
+export function* stressTest(machine, { perInput = 20, seed = 7, inputs = testInputs(machine), world = createWorld(machine) } = {}) {
   const random = rng(seed), result = { runs: 0, correct: 0, wrong: 0, stuck: 0, slowest: 0, failures: [] };
   for (const [input, bits] of inputs.entries()) {
     const want = machine.answer(bits);
     for (let i = 0; i < perInput; i++) {
-      const conditions = i === 0 ? {} : randomConditions(random, machine.plan), m = drop(world, bits, conditions);
-      const ok = m.bin?.label === want;
+      const conditions = i === 0 ? [] : machine.marbles.map(({ deck }) => randomConditions(random, machine.plans[deck])), runs = drop(machine, world, bits, conditions);
+      const got = machine.read(runs.map((m) => m.bin)), ok = got === want;
       result.runs++;
-      result.slowest = Math.max(result.slowest, m.time);
+      result.slowest = Math.max(result.slowest, ...runs.map((m) => m.time));
       if (ok) result.correct++;
       else {
-        if (m.bin) result.wrong++; else result.stuck++;
-        result.failures.push({ bits, conditions, x: m.x, y: m.y, z: m.z, bin: m.bin?.label ?? null, want });
+        const lost = Math.max(0, runs.findIndex((m) => !m.bin)), { x, y, z } = runs[lost];
+        if (got === null) result.stuck++; else result.wrong++;
+        result.failures.push({ bits, marble: lost, conditions: conditions[lost], x, y, z, bins: runs.map((m) => m.bin?.label ?? null), got, want });
       }
       yield { ...result, input, ok };
     }

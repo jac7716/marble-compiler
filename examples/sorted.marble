@@ -1,0 +1,13 @@
+# Bubble sort. The marble lands on the whole sorted list.
+machine sorted
+input cards[4]: 2
+for last in 2 downto 0 {
+  for i in 0 to last {
+    if cards[i] > cards[i + 1] {
+      let bigger = cards[i]
+      cards[i] = cards[i + 1]
+      cards[i + 1] = bigger
+    }
+  }
+}
+output cards[0], cards[1], cards[2], cards[3]

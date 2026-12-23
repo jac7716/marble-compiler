@@ -1,0 +1,4 @@
+# 256 different answers, on eight layers.
+machine square
+input n: 8
+output n * n

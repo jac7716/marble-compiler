@@ -1,0 +1,9 @@
+# As one machine this would be ten times as big. So it becomes a small
+# adder that is used twice, and a machine that multiplies.
+machine add
+input a: 4, b: 4
+output a + b
+
+machine chain
+input a: 4, b: 4, c: 4, d: 4
+output add(a, b) * add(c, d)

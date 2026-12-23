@@ -1,7 +1,7 @@
 // STL and ZIP writers, small enough to need no libraries.
-import { buildParts } from './geometry.js';
+import { buildMachine, controlsOf } from './geometry.js';
 import { valueIn } from './machine.js';
-import { depthOf } from './layout.js';
+import { formulas } from './marbles.js';
 import { describeInput } from './symbolic.js';
 
 /** Binary STL. Units are millimetres, as slicers expect. */
@@ -56,19 +56,66 @@ export function toZip(files) {
 
 /** All files needed to make a machine: one STL per part, plus instructions. */
 export function printFiles(kernel, machine) {
-  const parts = buildParts(kernel, machine.plan, machine.variables, { check: true });
+  const parts = buildMachine(kernel, machine.plans, machine.variables, { check: true, clear: machine.clear });
   const bad = parts.find((p) => p.problems.length);
   if (bad) throw new Error(`part ${bad.name} did not come out as a clean solid: ${bad.problems.join(', ')}`);
   return [
-    ...parts.map((p) => ({ name: `${p.name}.stl`, data: toStl({ ...p, vertices: p.vertices.map((v, i) => (i % 3 === 2 ? v - p.low : v)) }) })),
+    ...parts.map((p) => ({ name: `${p.name}.stl`, data: toStl({ ...p, vertices: onBed(p) }) })),
     { name: 'ASSEMBLY.txt', data: new TextEncoder().encode(assembly(machine, parts)) },
   ];
 }
 
-function assembly({ plan, variables, program, answer }, parts) {
-  const { dim } = plan, n = variables.length, depth = depthOf(dim), unused = variables.filter((_, v) => !plan.sliders.some((s) => s.variable === v));
-  const rods = plan.sliders.some((s) => s.kind === 'rod');
-  const sliders = plan.sliders.map((s, k) => s.kind === 'rod' ? `  ${k + 1}. ${variables[s.variable].label}: TURN until the knob shows the value   (forward/backward)` : `  ${k + 1}. ${variables[s.variable].label}: push IN for ${valueIn(s)}, pull OUT for ${1 - valueIn(s)}   (${s.kind === 'depth' ? 'forward/backward' : 'left/right'})`);
+/** All files for a chain: a folder for every machine, and what to do with them. */
+export function chainFiles(kernel, { program, chain, machines }) {
+  const folder = (i) => `${i + 1}-${chain.programs[i].name}`;
+  return [
+    ...machines.flatMap((m, i) => printFiles(kernel, m).map((f) => ({ ...f, name: `${folder(i)}/${f.name}` }))),
+    { name: 'STEPS.txt', data: new TextEncoder().encode(steps(program, chain, folder)) },
+  ];
+}
+
+function steps({ name, inputs }, { steps: list, programs }, folder) {
+  const own = new Set(inputs.map((i) => i.name)), last = list.length - 1;
+  const source = ({ input, value }) => (value !== undefined ? `${value}` : own.has(input) ? `your ${input}` : `the answer ${input}`);
+  return `${name.toUpperCase()}, a chain of ${programs.length} machine${programs.length === 1 ? '' : 's'} used in ${list.length} steps
+
+Print each machine once. Its folder has the parts and how to assemble them.
+${programs.map((p, i) => { const n = list.filter((s) => s.machine === i).length; return `  ${folder(i)}   used ${n === 1 ? 'once' : n === 2 ? 'twice' : `${n} times`}`; }).join('\n')}
+
+STEPS
+A marble cannot move the sliders of the next machine, so you do that: write down
+the answer of each step, and set it on the sliders where the next steps need it.
+Numbers go on the sliders in binary. For 5, push in the sliders for 4 and 1.
+${list.map((s, k) => `
+  ${k + 1}. Machine ${folder(s.machine)}
+${s.inputs.map((input, i) => (k === last && !s.outputs.length ? `     Set ${source(s.from[i])}.` : `     Set ${input} to ${source(s.from[i])}.`)).join('\n')}
+     Drop the marbles. ${k === last ? 'They give the final answer.' : `Write the answer down as ${s.outputs.join(' and ')}.`}`).join('\n')}
+`;
+}
+
+/** Move a part down onto the print bed. Handles are tall, so they lie on their side. */
+function onBed({ vertices, low, handle }) {
+  if (!handle) return vertices.map((v, i) => (i % 3 === 2 ? v - low : v));
+  let floor = Infinity;
+  for (let i = 1; i < vertices.length; i += 3) floor = Math.min(floor, vertices[i]);
+  return vertices.map((_, i) => [vertices[i], -vertices[i + 1], vertices[i - 1] - floor][i % 3]);
+}
+
+/** How to read the answer off the bins, for machines with several marbles. */
+function howToRead(marbles) {
+  if (marbles.length < 2) return [];
+  if (marbles[0].blank) return ['One of them has the answer. The others land in bins marked "-".'];
+  const how = formulas(marbles);
+  if (!how.length) return ['Add up the bins they land in.'];
+  return ['Every bin starts with the letter or number of its marble, and then has its value:', ...how.map(({ title, sum, base, text }) => `  ${title} = ${sum.replace(/((?:[^+]+\+){5}) /g, '$1\n      ')}${base ? `   (digits in base ${base})` : text ? '   (one character each, _ is a blank)' : ''}`)];
+}
+
+function assembly({ plans, plan, marbles, variables, program, answer, width, height, depth, clear }, parts) {
+  const { dim } = plan, n = variables.length, controls = controlsOf(plans).map(([{ deck, slider }]) => plans[deck].sliders[slider]), unused = variables.filter((_, v) => !controls.some((s) => s.variable === v));
+  const decks = plans.length, many = marbles.length > 1, wheels = parts.filter((p) => p.kind === 'wheel').length, reading = howToRead(marbles);
+  const rods = plan.sliders.some((s) => s.kind === 'rod'), fans = plan.sliders.some((s) => s.kind === 'fan'), middle = 1 - (plan.low ?? 0), layers = plan.trays?.length ?? 2;
+  const screws = 2 * (1 + plan.strips.length + (plan.trays ? plan.trays.filter((t) => t.end > t.top).length : decks));
+  const sliders = controls.map((s, k) => s.kind === 'rod' ? `  ${k + 1}. ${variables[s.variable].label}: TURN until the knob shows the value   (forward/backward)` : `  ${k + 1}. ${variables[s.variable].label}: push IN for ${valueIn(s)}, pull OUT for ${1 - valueIn(s)}   (${{ depth: 'forward/backward', side: 'left/right', fan: 'which layer of answers' }[s.kind]})`);
   for (const v of unused) sliders.push(`  ${v.label} has no switch: the answer never depends on it`);
   const answers = n > 6 ? ['  Too many to list. Try some in the app.'] : Array.from({ length: 2 ** n }, (_, r) => {
     const bits = variables.map((_, v) => (r >> (n - 1 - v)) & 1);
@@ -78,32 +125,47 @@ function assembly({ plan, variables, program, answer }, parts) {
 Untested in plastic: the design is checked in simulation only. Print the
 smallest machine first, and check that a slider moves freely before the rest.
 
+SIZE
+  Length ${Math.ceil(width)} mm (side to side), width ${Math.ceil(depth)} mm (front to back),
+  height ${Math.ceil(height)} mm. The ends of the sliders and knobs stick out at the sides.
+
 PARTS (mm)
 ${parts.map((p) => `  ${p.name.padEnd(22)} ${p.size.map((s) => s.toFixed(1)).join(' x ')}`).join('\n')}
 
 You also need
-  - one ${dim.d} mm marble or ball
-  - ${2 * (2 + plan.strips.length)} M3 screws or lengths of M3 rod, at least ${Math.ceil(depth + 4)} mm long, with nuts
+  - ${many ? `${marbles.length} marbles or balls of ${dim.d} mm` : `one ${dim.d} mm marble or ball`}
+  - ${screws} M3 screws or lengths of M3 rod, up to ${Math.ceil(depth + 4)} mm long, with nuts${fans || decks > 1 ? '\n    (shorter ones where the machine is not as deep)' : ''}
 
 PRINT
   Print everything flat, as exported. Clear filament or a sheet of acrylic
-  works best for the window. The left/right sliders have wedges on both faces,
-  so print them with supports. The frame of board-front also bridges each
-  forward/backward slider: add supports there if your printer sags.${rods ? '\n  Print the rods with supports under the flaps.' : ''}
+  works best for the window.${clear ? ' Print plate-back in clear filament too: it\n  closes the back, and its raised pads fill the gaps in the board.' : '\n  The back is one solid board, in any filament, and needs no plate.'}
+  The left/right sliders have wedges on both faces, so print them with supports.
+  The frame of board-front also bridges each
+  forward/backward slider: add supports there if your printer sags.${rods ? '\n  Print the rods with supports under the flaps.' : ''}${fans ? '\n  The purple sliders in the app (which layer of answers) are deep. Print them\n  standing on their closed top face, so the hollows point up.' : ''}
 
 ASSEMBLE
   1. Lay board-front face down. From the back, lay in the thin left/right
      sliders first, so their wedges poke through to the front. Then lay in
      the thick forward/backward sliders, with their end plates outside the
      frame.${rods ? '\n     Lay the rods with flaps in their grooves, flaps through the openings.' : ''}
-  2. Put board-back on top, with its tracks facing down.
-  3. Turn it over, add the window, and screw it all together. Do not
-     overtighten: every slider${rods ? ' and rod' : ''} must move freely.
-  4. Lean the machine back about 20 degrees from upright.
+${fans ? `     The lower part of this machine has ${layers} layers, numbered from the front.
+     Before all this, lay window-lower and layer-1 face down. Stack the pieces up
+     to layer-${middle} on it, "a" above "b" above "c", then board-front above those.
+     The deep sliders go through the gaps between the lettered pieces.
+` : ''}  2. Put board-back on top, with its tracks facing down.${clear ? ' Close it with\n     plate-back, pads towards the board.' : ''}${clear && decks > 1 ? ' Only the last deck has one.' : ''}${fans ? ` Below it, stack
+     layer-${middle + 1} to layer-${layers} in order.` : ''}
+${decks > 1 ? `     This machine is ${decks} decks deep. Do steps 1 and 2 for each deck, using the
+     parts whose names start with deck-1, deck-2 and so on. Then stack them,
+     deck 1 in front: the back of each deck closes the one behind it.
+` : ''}  3. Turn it over.${wheels ? ' Put each wheel on its pin. It must spin freely.\n    ' : ''} Add the window, and screw it all together. Do not
+     overtighten: every slider${rods ? ' and rod' : ''} must move freely.${decks > 1 ? `
+     Push the handles over the slider ends, so that one handle moves the
+     sliders of all decks.` : ''}
+  4. Lean the machine back about 20 degrees from upright.${plan.trays || decks > 1 ? '\n     The bins are set out like stairs, so read them all from the front.' : ''}
 
 USE
-  Set each slider all the way in or all the way out, then drop the marble in
-  the top. The number on a slider's knob is the value when it is pushed in.${rods ? '\n  A square knob shows its value now: turn it a quarter turn to change it.' : ''}
+  Set each slider all the way in or all the way out, then drop ${many ? `a marble in\n  each of the ${marbles.length} openings at` : 'the marble in at'} the top.${reading.map((line) => `\n  ${line}`).join('')}
+  The number on a slider's knob is the value when it is pushed in.${rods ? '\n  A square knob shows its value now: turn it a quarter turn to change it.' : ''}
 ${sliders.join('\n')}
 
 ANSWERS

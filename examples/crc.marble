@@ -1,0 +1,11 @@
+# A cyclic redundancy check, as used in networks and on disks.
+# Four marbles give the four check bits.
+machine crc
+input message: 16
+var crc = 0
+for i in 15 downto 0 {
+  let top = crc[3] ^ message[i]
+  crc = crc * 2 % 16
+  if top { crc = crc ^ 3 }
+}
+output crc[3], crc[2], crc[1], crc[0]

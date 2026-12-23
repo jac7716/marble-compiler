@@ -1,0 +1,5 @@
+# 511 different answers, so each marble gives one digit.
+machine sum
+input a: 8
+input b: 8
+output a + b

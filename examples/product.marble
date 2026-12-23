@@ -1,0 +1,5 @@
+# 90 different products. With one row of bins this did not fit.
+machine product
+input a: 4
+input b: 4
+output a * b

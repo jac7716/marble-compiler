@@ -70,21 +70,50 @@ export function dimensions(marble = 16, rods = false) {
   };
 }
 
-export const depthOf = (dim) => dim.window + dim.deep + dim.back + dim.floor;
+export const depthOf = (dim, layers = 2) => dim.window + dim.deep + (layers - 1) * dim.back + dim.floor;
+/** From one deck to the next: both layers and the floor behind them. */
+export const deckDepth = (dim) => dim.deep + dim.back + dim.floor;
 
 /**
- * Lay the diagram out with depth-slider cells `pitch` apart. Gives up and
- * returns null as soon as the front is sure to cover more than `limit` mm².
+ * A paddle wheel beside a track, turned by the marbles that pass. A paddle that
+ * points straight at a marble can not turn, and would wedge it against the far
+ * wall. So the track has a round bay opposite the wheel, and there is always room
+ * for a marble to go round the tips of the paddles, even if the wheel is stuck.
  */
-export function layout(diagram, dim, pitch, limit = Infinity) {
-  const { stations } = diagram, unit = pitch / 2, h = dim.track / 2;
+export function wheelOf({ d, track }) {
+  const r = 0.7 * d, axle = 0.9 * d, bay = r + d + 0.03 * d + 0.9, wall = axle + track / 2; // distances from the axle
+  return { r, axle, room: r + 0.6, bay, aside: bay - wall, half: Math.sqrt(bay ** 2 - wall ** 2), thick: 1.6, pin: 1.5, hub: 2.8, paddles: 4 };
+}
+
+/**
+ * Lay the diagram out with depth-slider cells `pitch` apart. A diagram for
+ * several decks becomes several plans, one behind the other, with everything
+ * they share at the same height. Gives up and returns null as soon as
+ * over(width, height) says that this is too big. `wheels` puts a paddle wheel
+ * at the top, next to every marble of the front deck, and `spare` adds more
+ * where there is room. That is slow, so it can wait until the layout is final.
+ */
+export function layout(diagram, dim, pitch, { over = () => false, wheels = false, spare = false } = {}) {
+  const decks = (diagram.decks ?? [diagram]).map((d, i) => placeRows(d, dim, pitch, over, wheels && i === 0));
+  if (decks.includes(null)) return null;
+  const inner = Math.max(...decks.map((d) => d.high - d.low)), width = inner + 2 * dim.rail;
+  for (const d of decks) {
+    d.move = dim.rail - d.low + (inner - d.high + d.low) / 2;
+    d.xs = d.xs.map((row) => row.map((x) => x + d.move));
+  }
+  return stack(decks, dim, pitch, width, over, wheels, spare);
+}
+
+/** Positions from left to right, for every row of one deck. */
+function placeRows(diagram, dim, pitch, over, wheels) {
+  const { stations } = diagram, unit = pitch / 2, h = dim.track / 2, wheel = wheelOf(dim), beside = wheel.axle + wheel.room + dim.wall;
 
   // How close neighbours in each row may be, in units of half a cell.
-  const rows = [...stations.map((s) => s.nodes), diagram.bins];
+  const { fan } = diagram, rows = [...stations.map((s) => s.nodes), ...(fan ? fan.lanes : [diagram.bins])];
   const rules = rows.map((nodes, k) => nodes.slice(1).map((b, i) => {
-    if (k === stations.length) return { near: true, far: 3 };
+    if (k >= stations.length) return { near: true, far: fan?.stages.length ? 4 : 3 };
     const a = nodes[i];
-    let need = 0;
+    let need = k ? 0 : wheels ? beside + h + wheel.aside : dim.track + 6; // each marble has its own way in
     for (const layer of [FRONT, BACK]) {
       const p = a.exit[layer], q = b.exit[layer];
       if (!p !== !q) need = Math.max(need, ((p ?? q).length === 2 ? dim.exit : 0) + (dim.track + dim.wall) / 2); // leave half the room to whoever comes next
@@ -99,17 +128,20 @@ export function layout(diagram, dim, pitch, limit = Infinity) {
 
   // Even with no sideways tracks at all, it can not be smaller than this.
   const narrowest = Math.max(...rules.map((row) => row.reduce((sum, g) => sum + (g.near ? 2 : g.far), 0) * unit)) + dim.track + 2 * (dim.wall + dim.rail);
-  if (narrowest * (stations.length * (dim.chute.height + 2 * dim.entry) + dim.funnel + dim.bin + dim.label) > limit) return null;
+  if (over(narrowest, stations.length * (dim.chute.height + 2 * dim.entry) + dim.funnel + dim.bin + dim.label)) return null;
 
   // Tracks between rows, as [from, to, sideways offset at the start].
   const links = stations.map((s) => s.nodes.flatMap((n, from) => [FRONT, BACK].flatMap((layer) => (n.exit[layer] ?? []).map((to, i, all) => (
     { from, to, layer, side: all.length === 1 ? 0 : i ? 1 : -1 })))));
   const off = (e) => (e.side * dim.exit) / unit;
   const at = rows.map((nodes, k) => { let x = 0; const xs = nodes.map((_, i) => (i ? (x += rules[k][i - 1].near ? 2 : rules[k][i - 1].far) : 0)); return xs.map((v) => v - Math.round(x / 2)); });
+  const below = (k, layer) => k + 1 + (fan && k === stations.length - 1 ? layer : 0);
   const settle = (k) => {
     const pulls = rows[k].map(() => []);
-    if (k > 0) for (const e of links[k - 1]) pulls[e.to].push(at[k - 1][e.from] + off(e));
-    if (k < links.length) for (const e of links[k]) pulls[e.from].push(at[k + 1][e.to] - off(e));
+    if (!pulls.length) return false;
+    const up = Math.min(k, stations.length) - 1;
+    if (k > 0) for (const e of links[up]) if (below(up, e.layer) === k) pulls[e.to].push(at[up][e.from] + off(e));
+    if (k < links.length) for (const e of links[k]) pulls[e.from].push(at[below(k, e.layer)][e.to] - off(e));
     const next = nearest(pulls, rules[k]), moved = next.some((x, i) => x !== at[k][i]);
     at[k] = next;
     return moved;
@@ -129,70 +161,175 @@ export function layout(diagram, dim, pitch, limit = Infinity) {
     const side = (forks ? dim.exit : 0) + h + dim.wall;
     return [row[0] - side, row.at(-1) + side];
   };
-  const spans = xs.map(reach), low = Math.min(...spans.map((s) => s[0])), high = Math.max(...spans.map((s) => s[1]));
-  const move = dim.rail - low, width = high - low + 2 * dim.rail;
-  for (const row of xs) row.forEach((_, i) => { row[i] += move; });
+  const spans = xs.map(reach).filter((s) => !Number.isNaN(s[0]));
+  let low = Math.min(...spans.map((s) => s[0])), high = Math.max(...spans.map((s) => s[1])), side = 1;
+  if (wheels) {
+    const [first, last] = [xs[0][0], xs[0].at(-1)];
+    if (first === last && first - low > high - last) { side = -1; low = Math.min(low, first - beside); high = Math.max(high, last + h + wheel.aside + dim.wall); } else { low = Math.min(low, first - h - wheel.aside - dim.wall); high = Math.max(high, last + beside); }
+  }
+  return { diagram, stations, fan, rows, links, below, xs, low, high, side };
+}
 
+/** Everything from top to bottom, for all decks together. */
+function stack(decks, dim, pitch, width, over, wheels, spare) {
+  const h = dim.track / 2, [{ stations, fan }] = decks, plans = decks.map(() => ({ tracks: [], sliders: [] })), step = dim.bin + dim.label;
   // The least height still to come below each station.
-  const middle = (dim.wedge.top + dim.wedge.bottom) / 2;
+  const middle = (dim.wedge.top + dim.wedge.bottom) / 2, forked = stations.map((_, k) => decks.some((d) => d.links[k].some((e) => e.side)));
   const forkRooms = stations.map((s) => Math.max(dim.settle, 7 + dim.wall - dim.wedge.top, s.rod ? 16 - dim.flap.r - middle : 0) + dim.exit * Math.tan(dim.fork)); // knobs must not touch
   const tall = (s) => (s.rod ? dim.flap.height : dim.chute.height + 2 * dim.fit);
-  const least = stations.map((s, k) => tall(s) + dim.entry + (links[k].some((e) => e.side) ? forkRooms[k] : dim.entry)
-    + Math.max(0, ...links[k].map((e) => Math.abs(xs[k][e.from] + e.side * dim.exit - xs[k + 1][e.to]) * Math.tan(dim.slope))));
-  let rest = least.reduce((a, b) => a + b, 0) + dim.bin + dim.label;
-  const tracks = [], sliders = [], strips = [];
-  let y = dim.funnel;
-  if (width * (y + rest) > limit) return null;
-  for (const [k, s] of stations.entries()) {
-    const row = xs[k], slot = [y, y + tall(s)];
-    if (s.rod) {
-      const flaps = [], chutes = [];
-      s.nodes.forEach((n, i) => (n.cells[0] === n.cells[1] ? chutes.push({ x: row[i], layer: n.cells[0] }) : flaps.push({ x: row[i] })));
-      const turn = s.nodes.find((n) => n.cells[0] !== n.cells[1]).cells[0] === BACK;
-      sliders.push({
-        kind: 'rod', variable: s.a, turn, axis: y + dim.flap.axis, slot, flaps, chutes,
-        top: slot[1] - dim.fit - dim.flap.r - dim.flap.swing, bottom: slot[1], from: Math.min(...flaps.map((f) => f.x)) - h - 2,
-      });
-    } else sliders.push({
-      kind: 'depth', variable: s.a, top: y + dim.fit, bottom: slot[1] - dim.fit, slot, pitch,
-      cells: s.nodes.flatMap((n, i) => n.cells.map((layer, bit) => ({ x: row[i] + bit * pitch, layer }))).filter((c, i, all) => !all.slice(0, i).some((o) => Math.abs(o.x - c.x) < 1e-6)),
-      from: -0.3 - dim.stop, to: width + 0.3 + pitch, // between its stops, when pulled out
-    });
+  const least = stations.map((s, k) => tall(s) + dim.entry + (forked[k] ? forkRooms[k] : dim.entry)
+    + Math.max(0, ...decks.flatMap(({ links, xs, below }) => links[k].map((e) => Math.abs(xs[k][e.from] + e.side * dim.exit - xs[below(k, e.layer)][e.to]) * Math.tan(dim.slope)))));
+  let rest = least.reduce((a, b) => a + b, 0) + decks.length * step;
+  const strips = [], wheel = wheelOf(dim), hubY = wheel.half + 1;
+  let y = wheels ? hubY + wheel.half + dim.wall : dim.funnel;
+  if (over(width, y + rest)) return null;
+  const funnel = y;
+  for (const [k, station] of stations.entries()) {
+    const slot = [y, y + tall(station)];
     y = slot[1];
-    const start = y - 0.5, forks = links[k].some((e) => e.side);
-    let forkY = null, leave = y + dim.entry;
-    if (forks) {
-      leave = y + forkRooms[k];
-      forkY = leave - dim.exit * Math.tan(dim.fork);
-      const wedges = s.nodes.flatMap((n, i) => [FRONT, BACK].filter((l) => n.exit[l]?.length === 2).map((layer) => ({ x: row[i], layer })));
-      const xsOf = wedges.map((w) => w.x), end = dim.shift + dim.wedge.half + 3;
-      sliders.push({
-        kind: 'side', variable: s.b, flip: s.flip, forkY, wedges,
-        top: forkY + dim.wedge.top - 3, bottom: forkY + dim.wedge.bottom + 3,
-        slot: [forkY + dim.wedge.top - 3 - dim.fit, forkY + dim.wedge.bottom + 3 + dim.fit],
-        from: Math.min(...xsOf) - end, to: Math.max(...xsOf) + end, // in the middle
+    const start = y - 0.5, forkY = forked[k] ? y + forkRooms[k] - dim.exit * Math.tan(dim.fork) : null, leave = y + (forked[k] ? forkRooms[k] : dim.entry);
+    const routed = decks.map(({ xs, links, below, stations }, i) => {
+      const row = xs[k], s = stations[k], { sliders } = plans[i];
+      if (s.rod) {
+        const flaps = [], chutes = [];
+        s.nodes.forEach((n, i) => (n.cells[0] === n.cells[1] ? chutes.push({ x: row[i], layer: n.cells[0] }) : flaps.push({ x: row[i] })));
+        const turn = s.nodes.find((n) => n.cells[0] !== n.cells[1]).cells[0] === BACK;
+        sliders.push({
+          kind: 'rod', station: k, variable: s.a, turn, axis: slot[0] + dim.flap.axis, slot, flaps, chutes,
+          top: slot[1] - dim.fit - dim.flap.r - dim.flap.swing, bottom: slot[1], from: Math.min(...flaps.map((f) => f.x)) - h - 2,
+        });
+      } else sliders.push({
+        kind: 'depth', station: k, variable: s.a, top: slot[0] + dim.fit, bottom: slot[1] - dim.fit, slot, pitch,
+        cells: s.nodes.flatMap((n, i) => n.cells.map((layer, bit) => ({ x: row[i] + bit * pitch, layer }))).filter((c, i, all) => !all.slice(0, i).some((o) => Math.abs(o.x - c.x) < 1e-6)),
+        from: -0.3 - dim.stop, to: width + 0.3 + pitch, // between its stops, when pulled out
       });
-    }
-    const edges = links[k].map((e) => ({ ...e, x0: row[e.from] + e.side * dim.exit, x1: xs[k + 1][e.to] }));
-    const placed = [FRONT, BACK].map((layer) => routeLayer(edges.filter((e) => e.layer === layer), dim));
-    const fall = Math.max(0, ...placed.map((p) => p.fall)), next = leave + fall + dim.entry;
-    for (const { slope, list } of placed) {
-      for (const { x0, x1, wait, ...e } of list) {
+      const wedges = s.nodes.flatMap((n, i) => [FRONT, BACK].filter((l) => n.exit[l]?.length === 2).map((layer) => ({ x: row[i], layer })));
+      if (wedges.length) {
+        const xsOf = wedges.map((w) => w.x), end = dim.shift + dim.wedge.half + 3;
+        sliders.push({
+          kind: 'side', station: k, variable: s.b, flip: s.flip, forkY, wedges,
+          top: forkY + dim.wedge.top - 3, bottom: forkY + dim.wedge.bottom + 3,
+          slot: [forkY + dim.wedge.top - 3 - dim.fit, forkY + dim.wedge.bottom + 3 + dim.fit],
+          from: Math.min(...xsOf) - end, to: Math.max(...xsOf) + end, // in the middle
+        });
+      }
+      const edges = links[k].map((e) => ({ ...e, x0: row[e.from] + e.side * dim.exit, x1: xs[below(k, e.layer)][e.to] }));
+      return [FRONT, BACK].map((layer) => routeLayer(edges.filter((e) => e.layer === layer), dim));
+    });
+    const fall = Math.max(0, ...routed.flat().map((p) => p.fall)), next = leave + fall + dim.entry;
+    routed.forEach((placed, i) => {
+      // The bins of each deck are lower than those in front of it.
+      const row = decks[i].xs[k], end = next + (k === stations.length - 1 ? i * step : 0) + 0.5;
+      for (const { slope, list } of placed) for (const { x0, x1, wait, ...e } of list) {
         const head = e.side ? [[row[e.from], start], [row[e.from], forkY], [x0, leave]] : [[x0, start]];
         const turn = leave + wait, land = turn + Math.abs(x1 - x0) * Math.tan(slope);
-        tracks.push({ ...e, level: k, points: distinct([...head, ...(x0 === x1 ? [] : [[x0, turn], [x1, land]]), [x1, next + 0.5]]) });
+        plans[i].tracks.push({ ...e, level: k, points: distinct([...head, ...(x0 === x1 ? [] : [[x0, turn], [x1, land]]), [x1, end]]) });
       }
-    }
+    });
     strips.push((leave + next) / 2);
     y = next;
     rest -= least[k];
-    if (width * (y + rest) > limit) return null;
+    if (over(width, y + rest)) return null;
   }
-  const binTop = y;
-  return {
-    width, height: binTop + dim.bin + dim.label, tracks, sliders, strips, binTop, start: xs[0][0], dim, pitch,
-    bins: diagram.bins.map((fn, i) => ({ x: xs.at(-1)[i], fn })),
+  const front = decks[0], starts = decks.map((d) => d.xs[0]);
+  const spinners = wheels ? starts[0].map((x, start) => ({ x: x + front.side * wheel.axle, y: hubY, side: front.side, start })) : [];
+  if (wheels && spare) spinners.push(...spareWheels(front, plans[0], dim, width));
+  if (fan) {
+    const plan = withTrays({ width, ...plans[0], strips, starts: starts[0], funnel, wheels: spinners, dim, pitch }, fan, front.xs.slice(stations.length), y);
+    return { plans: [plan], width, height: plan.height, depth: depthOf(dim, plan.trays.length), volume: plan.volume };
+  }
+  const done = decks.map(({ diagram, xs }, i) => {
+    const binTop = y + i * step;
+    return {
+      width, height: binTop + step, ...plans[i], strips, funnel, binTop, starts: starts[i], wheels: i ? [] : spinners, dim, pitch, deck: i, ends: decks.slice(0, i + 1).map((_, j) => y + (j + 1) * step),
+      bins: diagram.bins.map((fn, b) => ({ x: xs.at(-1)[b], fn })), stacked: decks.length > 1,
+    };
+  });
+  return { plans: done, width, height: done.at(-1).height, depth: dim.window + decks.length * deckDepth(dim), volume: done.reduce((sum, p) => sum + width * p.height * deckDepth(dim), width * done[0].height * dim.window) };
+}
+
+/** The most wheels that are added just because there is room. */
+const MAX_SPARE = 8;
+
+/**
+ * More paddle wheels, wherever a straight track of the front layer has free
+ * space beside it. They only make the machine nicer to watch, so they must not
+ * make it any bigger.
+ */
+function spareWheels({ links, xs }, { tracks, sliders }, dim, width) {
+  const wheel = wheelOf(dim), h = dim.track / 2, found = [];
+  /** Is a track too close to a wheel at `c`, or to the bay on the other side? */
+  const crowded = (points, c, side) => {
+    const past = (x) => (x - c[0]) * side + wheel.axle < 0; // on the side of the bay
+    const spot = [c, [c[0] + 0.01, c[1]]], distance = polylineDistance(points, spot);
+    return distance < wheel.room + h + dim.wall || (points.some(([x]) => past(x)) && distance < wheel.bay + h + dim.wall);
   };
+  // Which marble uses which track.
+  const owner = [xs[0].map((_, i) => i)];
+  links.forEach((list, k) => { owner.push([]); for (const e of list) owner[k + 1][e.to] = owner[k][e.from]; });
+  const front = tracks.filter((t) => t.layer === FRONT), slots = sliders.map((s) => s.slot);
+  for (const t of front) t.points.slice(1).forEach(([x, y1], i) => {
+    const [x0, y0] = t.points[i];
+    if (Math.abs(x - x0) > 1e-6) return;
+    // Enough room to fall straight again before whatever comes next.
+    for (let y = y0 + wheel.half + 1; y <= y1 - wheel.half - 0.3 * dim.d; y += 3) for (const side of [-1, 1]) {
+      const c = [x + side * wheel.axle, y], spot = [c, [c[0] + 0.01, y]];
+      const ends = [c[0] + side * wheel.room, x - side * (h + wheel.aside)];
+      if (Math.min(...ends) < dim.rail + dim.wall || Math.max(...ends) > width - dim.rail - dim.wall) continue;
+      if (slots.some(([a, b]) => y + wheel.half + 1 > a && y - wheel.half - 1 < b)) continue;
+      if (front.some((o) => o !== t && crowded(o.points, c, side))) continue;
+      const rest = [t.points.slice(0, i + 1), t.points.slice(i + 1)].filter((p) => p.length > 1);
+      if (rest.some((p) => polylineDistance(p, spot) < wheel.axle - 0.02)) continue;
+      found.push({ x: c[0], y, side, start: owner[t.level][t.from], track: t });
+      return;
+    }
+  });
+  // Spread them out: always take the one furthest from those chosen so far.
+  const chosen = [];
+  while (chosen.length < MAX_SPARE) {
+    const far = (w) => Math.min(...chosen.map((c) => Math.hypot(c.x - w.x, c.y - w.y)), 1e6 - w.y), next = found.filter((w) => !chosen.includes(w)).sort((a, b) => far(b) - far(a))[0];
+    if (!next || (chosen.length && far(next) < 2 * wheel.bay + dim.wall)) break;
+    chosen.push(next);
+  }
+  return chosen.map(({ track, ...w }) => w);
+}
+
+/** Height of the solid band above and below a fan slider, which holds the screws. */
+const STRIP = 14;
+
+/** The lower end of a machine with answers on several layers. */
+function withTrays(plan, fan, xs, y) {
+  const { dim, width, pitch, sliders, strips } = plan, step = dim.bin + dim.label;
+  if (fan.stages.length) { strips.push(y + STRIP / 2); y += STRIP; }
+  const top = y;
+  for (const { variable, shift, cells } of fan.stages) {
+    const tall = dim.chute.lead + shift * dim.back + 0.3 + 0.5 + 0.3 + 2 * dim.fit;
+    sliders.push({ kind: 'fan', variable, shift, slot: [y, y + tall], top: y + dim.fit, bottom: y + tall - dim.fit, pitch, from: -0.3 - dim.stop, to: width + 0.3 + pitch,
+      cells: cells.flatMap(({ side, layer, out, list }) => list.flatMap((cell, i) => cell.map((way, bit) => ({ x: xs[side][i] + bit * pitch, layer, out: way ? out : layer })))) });
+    strips.push(y + tall + STRIP / 2);
+    y += tall + STRIP;
+  }
+  // Like stairs: each layer ends below the one in front of it, so all can be read from the front.
+  const used = [...fan.trays.map((t) => t.layer), ...fan.stages.flatMap((s) => s.cells.flatMap((c) => [c.layer, ...(c.list.some((l) => l.includes(1)) ? [c.out] : [])])), 0, 1];
+  const low = Math.min(...used), high = Math.max(...used), trays = [], bins = [], runs = [];
+  let end = y;
+  for (let layer = low; layer <= high; layer++) {
+    const tray = fan.trays.find((t) => t.layer === layer), begin = end;
+    if (tray || layer === 0) end += step;
+    trays.push({ layer, from: layer === 0 || layer === 1 ? 0 : top - STRIP, top: begin, end });
+    tray?.fns.forEach((fn, i) => { if (fn !== null) bins.push({ x: xs[tray.side][i], fn, layer, top: begin, end, z: -layer * dim.back }); });
+  }
+  const topOf = (layer) => trays[layer - low].top + dim.bin;
+  fan.stages.forEach(({ cells }, j) => {
+    const start = sliders.at(j - fan.stages.length).slot[1] - 0.5, stop = sliders[sliders.length - fan.stages.length + j + 1]?.slot[0] + 0.5;
+    for (const { side, layer, out, list } of cells) list.forEach((cell, i) => { for (const way of new Set(cell)) { const to = way ? out : layer; runs.push({ layer: to, x: xs[side][i], y0: start, y1: j + 1 < fan.stages.length ? stop : topOf(to) }); } });
+  });
+  // Straight down through the band above the first fan slider.
+  if (fan.stages.length) fan.lanes.forEach((fns, layer) => fns.forEach((_, i) => runs.push({ layer, x: xs[layer][i], y0: top - STRIP - 0.5, y1: top + 0.5 })));
+  if (!fan.stages.length) for (const b of bins) runs.push({ layer: b.layer, x: b.x, y0: y - 0.5, y1: b.top + dim.bin });
+  for (const s of sliders) if (s.kind === 'fan') Object.assign(s, { low, high, z: -low * dim.back });
+  const volume = trays.reduce((sum, t) => sum + width * (t.end - t.from) * dim.back, width * trays[0].end * (dim.window + dim.floor - dim.mid));
+  return { ...plan, binTop: y, height: end, trays, bins, runs, volume, low, high, fanTop: fan.stages.length ? top : Infinity };
 }
 
 const distinct = (points) => points.filter(([x, y], i) => !i || Math.hypot(x - points[i - 1][0], y - points[i - 1][1]) > 1e-6);
@@ -206,6 +343,17 @@ function routeLayer(edges, dim) {
   for (const slope of [dim.slope, rad(58), rad(66), rad(73), rad(79)]) {
     const list = edges.map((e) => ({ ...e, wait: 0 })), tan = Math.tan(slope);
     const shape = (e) => { const end = e.wait + Math.abs(e.x1 - e.x0) * tan; return [[e.x0, -0.01], [e.x0, e.wait], [e.x1, end], [e.x1, Math.max(end, 0) + 400]]; };
+    // Two tracks far enough apart sideways can not clash, and a pair that has
+    // not moved since it was last checked is still fine.
+    const spans = list.map((e) => [Math.min(e.x0, e.x1), Math.max(e.x0, e.x1)]), fine = new Map(), least = dim.track + dim.wall - 0.01;
+    const clear = (i, j) => {
+      if (Math.max(spans[j][0] - spans[i][1], spans[i][0] - spans[j][1]) >= least) return true;
+      const key = i * list.length + j, waits = list[i].wait * 4096 + list[j].wait;
+      if (fine.get(key) === waits) return true;
+      if (closer(shape(list[i]), shape(list[j]), least)) return false;
+      fine.set(key, waits);
+      return true;
+    };
     let ok = false;
     for (let round = 0; round < 250 && !ok; round++) {
       ok = true;
@@ -215,7 +363,7 @@ function routeLayer(edges, dim) {
           const p = list[i], q = list[j];
           if (p.to === q.to) continue;
           seen++;
-          if (polylineDistance(shape(p), shape(q)) >= dim.track + dim.wall - 0.01) continue;
+          if (clear(i, j)) continue;
           ok = false;
           const right = [p, q].map((e) => Math.sign(e.x1 - e.x0));
           // The one behind waits for the one in front to get out of the way.
@@ -266,6 +414,20 @@ export function nearest(pulls, rules) {
   const out = [i];
   for (let n = from.length - 1; n >= 0; n--) { i = from[n][i]; out.unshift(i); }
   return out.map((v) => v + low);
+}
+
+/** The same as polylineDistance(p, q) < limit, but quicker to answer. */
+export function closer(p, q, limit) {
+  for (let i = 1; i < p.length; i++) {
+    const [ax, ay] = p[i - 1], [bx, by] = p[i], x0 = Math.min(ax, bx) - limit, x1 = Math.max(ax, bx) + limit, y0 = Math.min(ay, by) - limit, y1 = Math.max(ay, by) + limit;
+    for (let j = 1; j < q.length; j++) {
+      const [cx, cy] = q[j - 1], [dx, dy] = q[j];
+      if ((cx >= x1 && dx >= x1) || (cx <= x0 && dx <= x0) || (cy >= y1 && dy >= y1) || (cy <= y0 && dy <= y0)) continue;
+      if (crosses(p[i - 1], p[i], q[j - 1], q[j]) || toSegment(p[i - 1], q[j - 1], q[j]) < limit || toSegment(p[i], q[j - 1], q[j]) < limit
+        || toSegment(q[j - 1], p[i - 1], p[i]) < limit || toSegment(q[j], p[i - 1], p[i]) < limit) return true;
+    }
+  }
+  return false;
 }
 
 export function polylineDistance(p, q) {

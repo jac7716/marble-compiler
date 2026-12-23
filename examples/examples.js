@@ -319,4 +319,164 @@ for i in 0 to 7 {
 }
 output if ok then "YES" else "NO"
 ` },
+  { id: 'fizzbuzz', start: { n: 45 }, group: 'Many answers', title: 'FizzBuzz', source: `# Multiples of 3 say F, multiples of 5 say B, and multiples of
+# both say FB. Every other number says itself.
+machine fizzbuzz
+input n: 6
+if n % 15 == 0 { output "FB" }
+if n % 5 == 0 { output "B" }
+if n % 3 == 0 { output "F" }
+output n
+` },
+  { id: 'times', start: { a: 6, b: 7 }, group: 'Many answers', title: 'Times table, up to 7 × 7', source: `# All 26 different products, on four layers of answers.
+machine times
+input a: 3
+input b: 3
+output a * b
+` },
+  { id: 'product', start: { a: 13, b: 11 }, group: 'Many answers', title: 'Times table, up to 15 × 15', source: `# 90 different products. With one row of bins this did not fit.
+machine product
+input a: 4
+input b: 4
+output a * b
+` },
+  { id: 'square', start: { n: 200 }, group: 'Many answers', title: 'Square of a number', source: `# 256 different answers, on eight layers.
+machine square
+input n: 8
+output n * n
+` },
+  { id: 'sum', start: { a: 200, b: 99 }, group: 'Several marbles', title: 'Add two numbers up to 255', source: `# 511 different answers, so each marble gives one digit.
+machine sum
+input a: 8
+input b: 8
+output a + b
+` },
+  { id: 'rounds', start: { a: 0b00011000, b: 0b10011001 }, group: 'Several marbles', title: 'Rock, paper, scissors in base 3', source: `# Four rounds: 0 rock, 1 paper, 2 scissors, 3 no move (a tie).
+# The result is a number with four digits in base 3, one for
+# each round: 0 for a tie, 1 if a wins, 2 if b wins.
+machine rounds
+input a: 8
+input b: 8
+var result = 0
+for r in 3 downto 0 {
+  let x = a[2 * r] + 2 * a[2 * r + 1]
+  let y = b[2 * r] + 2 * b[2 * r + 1]
+  let round = if x == 3 or y == 3 then 0 else (x - y + 3) % 3
+  result = result * 3 + round
+}
+output result
+` },
+  { id: 'longtimes', start: { a: 365, b: 12 }, group: 'Several marbles', title: 'Multiply up to 511 × 15', source: `# Too much for one marble, so this does long multiplication: each
+# marble multiplies one piece of a by one piece of b.
+machine longtimes
+input a: 9
+input b: 4
+output a * b
+` },
+  { id: 'digits', start: { n: 137 }, group: 'Several marbles', title: 'Split a number into tens and ones', source: `# 137 is 13 tens and 7 ones.
+machine digits
+input n: 8
+output tens = n / 10, ones = n % 10
+` },
+  { id: 'row', start: { cells: 38 }, group: 'Several marbles', title: 'Rule 110, a whole row', source: `# One step of a cellular automaton that can compute anything a
+# computer can. Eight cells in a ring, one marble for each.
+machine row
+input cells: 8
+let rule = 110
+fn next(i) = rule[4 * cells[(i + 1) % 8] + 2 * cells[i] + cells[(i + 7) % 8]]
+output next(7), next(6), next(5), next(4), next(3), next(2), next(1), next(0)
+` },
+  { id: 'crc', start: { message: 51966 }, group: 'Several marbles', title: 'Error check for a 16-bit message', source: `# A cyclic redundancy check, as used in networks and on disks.
+# Four marbles give the four check bits.
+machine crc
+input message: 16
+var crc = 0
+for i in 15 downto 0 {
+  let top = crc[3] ^ message[i]
+  crc = crc * 2 % 16
+  if top { crc = crc ^ 3 }
+}
+output crc[3], crc[2], crc[1], crc[0]
+` },
+  { id: 'sum16', start: { a: 54321, b: 11111 }, group: 'Several marbles', title: 'Add two numbers up to 65,535', source: `# 131,071 different answers. Each marble gives one digit.
+machine sum16
+input a: 16
+input b: 16
+output a + b
+` },
+  { id: 'sounds', start: { word: 'CAT' }, group: 'Lists, sets and text', title: 'What does the animal say?', source: `# Text in, text out. Try CAT, DOG, COW or PIG.
+machine sounds
+input word: text[3]
+if word == "CAT" { output "MEOW" }
+if word == "DOG" { output "WOOF" }
+if word == "COW" { output "MOO" }
+if word == "PIG" { output "OINK" }
+output "?"
+` },
+  { id: 'secret', start: { word: 'HI', key: 3 }, group: 'Lists, sets and text', title: 'Secret message', source: `# A Caesar cipher: every letter moves up by the key.
+# Each marble gives one letter of the result.
+machine secret
+input word: text[2]
+input key: 2
+var out = word
+for i in 0 to 1 {
+  if word[i] in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" {
+    out[i] = char((code(word[i]) - 1 + key) % 26 + 1)
+  }
+}
+output out
+` },
+  { id: 'sorted', start: { cards: [3, 1, 2, 0] }, group: 'Lists, sets and text', title: 'Sort a list', source: `# Bubble sort. The marble lands on the whole sorted list.
+machine sorted
+input cards[4]: 2
+for last in 2 downto 0 {
+  for i in 0 to last {
+    if cards[i] > cards[i + 1] {
+      let bigger = cards[i]
+      cards[i] = cards[i + 1]
+      cards[i + 1] = bigger
+    }
+  }
+}
+output cards[0], cards[1], cards[2], cards[3]
+` },
+  { id: 'different', start: { dice: [1, 5, 1] }, group: 'Lists, sets and text', title: 'How many different numbers?', source: `# A set keeps every number only once.
+machine different
+input dice[3]: 3
+var seen = {}
+for d in dice { seen |= {d} }
+output len(seen)
+` },
+  { id: 'chain', start: { a: 3, b: 5, c: 2, d: 7 }, group: 'Programs that use programs', title: 'Add, then multiply', source: `# As one machine this would be ten times as big. So it becomes a small
+# adder that is used twice, and a machine that multiplies.
+machine add
+input a: 4, b: 4
+output a + b
+
+machine chain
+input a: 4, b: 4, c: 4, d: 4
+output add(a, b) * add(c, d)
+` },
+  { id: 'league', start: { w1: 3, d1: 1, w2: 2, d2: 3 }, group: 'Programs that use programs', title: 'Who is ahead?', source: `# Two results of the first program go into the second one.
+# This is small, so everything fits in one machine.
+machine points
+input wins: 2, draws: 2
+output wins * 3 + draws
+
+machine leader
+input home: 4, away: 4
+if home == away { output "TIE" }
+output if home > away then "HOME" else "AWAY"
+
+machine league
+input w1: 2, d1: 2
+input w2: 2, d2: 2
+output leader(points(w1, d1), points(w2, d2))
+` },
+  { id: 'bigger', start: { a: 40000, b: 39999 }, group: 'Hard', title: 'Compare two numbers up to 65,535', source: `# 32 input bits: over four billion different inputs.
+machine bigger
+input a: 16
+input b: 16
+output if a > b then "A" else if a < b then "B" else "TIE"
+` },
 ];

@@ -1,0 +1,15 @@
+# Two results of the first program go into the second one.
+# This is small, so everything fits in one machine.
+machine points
+input wins: 2, draws: 2
+output wins * 3 + draws
+
+machine leader
+input home: 4, away: 4
+if home == away { output "TIE" }
+output if home > away then "HOME" else "AWAY"
+
+machine league
+input w1: 2, d1: 2
+input w2: 2, d2: 2
+output leader(points(w1, d1), points(w2, d2))

@@ -1,0 +1,14 @@
+# Four rounds: 0 rock, 1 paper, 2 scissors, 3 no move (a tie).
+# The result is a number with four digits in base 3, one for
+# each round: 0 for a tie, 1 if a wins, 2 if b wins.
+machine rounds
+input a: 8
+input b: 8
+var result = 0
+for r in 3 downto 0 {
+  let x = a[2 * r] + 2 * a[2 * r + 1]
+  let y = b[2 * r] + 2 * b[2 * r + 1]
+  let round = if x == 3 or y == 3 then 0 else (x - y + 3) % 3
+  result = result * 3 + round
+}
+output result

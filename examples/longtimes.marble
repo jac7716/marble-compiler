@@ -1,0 +1,6 @@
+# Too much for one marble, so this does long multiplication: each
+# marble multiplies one piece of a by one piece of b.
+machine longtimes
+input a: 9
+input b: 4
+output a * b

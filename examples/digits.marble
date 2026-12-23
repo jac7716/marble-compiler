@@ -1,0 +1,4 @@
+# 137 is 13 tens and 7 ones.
+machine digits
+input n: 8
+output tens = n / 10, ones = n % 10

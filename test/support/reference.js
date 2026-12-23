@@ -73,4 +73,33 @@ export const REFERENCE = {
     const rules = [on(0) || off(1), off(1) || on(2), on(2) || off(3), on(3) || on(4), off(4) || on(5), off(5) || on(0), off(0) || on(3), on(2) || off(5)];
     return rules.every((r, i) => r || !((use >> i) % 2)) ? 'YES' : 'NO';
   },
+  fizzbuzz: ({ n }) => ({ true: { true: 'FB', false: 'F' }, false: { true: 'B', false: n } })[Number.isInteger(n / 3)][Number.isInteger(n / 5)],
+  times: ({ a, b }) => Array(b).fill(a).reduce((x, y) => x + y, 0),
+  product: ({ a, b }) => Array(b).fill(a).reduce((x, y) => x + y, 0),
+  square: ({ n }) => Array.from({ length: n }, (_, i) => 2 * i + 1).reduce((x, y) => x + y, 0),
+  sum: ({ a, b }) => a + b,
+  longtimes: ({ a, b }) => Array(b).fill(a).reduce((x, y) => x + y, 0),
+  digits: ({ n }) => `tens=${Math.floor(n / 10)} ones=${String(n).at(-1)}`,
+  row: ({ cells }) => {
+    const next = { 111: '0', 110: '1', 101: '1', 100: '0', '011': '1', '010': '1', '001': '1', '000': '0' }, row = cells.toString(2).padStart(8, '0');
+    return [...row].map((_, i) => next[row.at(i - 1) + row[i] + row[(i + 1) % 8]]).join(' ');
+  },
+  rounds: ({ a, b }) => {
+    const wins = ['1,0', '2,1', '0,2'], moves = (n) => n.toString(4).padStart(4, '0');
+    return parseInt([...moves(a)].map((x, i) => (wins.includes(`${x},${moves(b)[i]}`) ? 1 : wins.includes(`${moves(b)[i]},${x}`) ? 2 : 0)).join(''), 3);
+  },
+  sum16: ({ a, b }) => a + b,
+  sounds: ({ word }) => new Map([['CAT', 'MEOW'], ['DOG', 'WOOF'], ['COW', 'MOO'], ['PIG', 'OINK']]).get(word) ?? '?',
+  secret: ({ word, key }) => word.replace(/[A-Z]/g, (c) => { const at = c.charCodeAt(0) + key; return String.fromCharCode(at > 90 ? at - 26 : at); }) || '_',
+  sorted: ({ cards }) => cards.toSorted().join(' '),
+  chain: ({ a, b, c, d }) => String((a + b) * (c + d)),
+  league: ({ w1, d1, w2, d2 }) => { const x = 3 * w1 + d1, y = 3 * w2 + d2; return x === y ? 'TIE' : x > y ? 'HOME' : 'AWAY'; },
+  different: ({ dice }) => new Set(dice).size,
+  crc: ({ message }) => {
+    // Polynomial division on a string of bits, by x^4 + x + 1.
+    const bits = [...(message.toString(2).padStart(16, '0') + '0000')].map(Number);
+    for (let i = 0; i < 16; i++) if (bits[i]) [1, 0, 0, 1, 1].forEach((p, k) => { bits[i + k] ^= p; });
+    return bits.slice(16).join(' ');
+  },
+  bigger: ({ a, b }) => ['B', 'TIE', 'A'][Math.sign(a - b) + 1],
 };

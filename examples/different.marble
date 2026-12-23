@@ -1,0 +1,6 @@
+# A set keeps every number only once.
+machine different
+input dice[3]: 3
+var seen = {}
+for d in dice { seen |= {d} }
+output len(seen)

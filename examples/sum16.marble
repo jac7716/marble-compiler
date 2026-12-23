@@ -1,0 +1,5 @@
+# 131,071 different answers. Each marble gives one digit.
+machine sum16
+input a: 16
+input b: 16
+output a + b
